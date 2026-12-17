@@ -40,6 +40,7 @@ const sections: Section[] = [
   {
     id: 'handling',
     modules: [
+      { id: 'sim', path: '/simulator', icon: '🌬️' },
       { id: 'mob', path: '/man-overboard', icon: '🆘' },
       { id: 'trim', path: '/sail-trim', icon: '⛵' },
       { id: 'race', path: '/race', icon: '🏁' },

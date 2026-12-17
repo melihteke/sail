@@ -1,0 +1,432 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import * as T from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import type { MessageKey } from '../../i18n/en'
+import { useI18n, type Lang, type Translate } from '../../i18n'
+import { amsterdam } from './amsterdam'
+import { colors, yacht, type FlagCode } from './boat'
+import { ocean } from './ocean'
+import { advice, initial, maneuver, pointOfSail, rad, update, wrap, type SimState } from './sailing'
+import './sim.css'
+
+const FLAG: Record<Lang, FlagCode> = { en: 'gb', nl: 'nl', tr: 'tr' }
+
+type SliderKey = 'wind' | 'knots' | 'main' | 'jib' | 'sheet' | 'port' | 'starboard'
+const SLIDERS: { key: SliderKey; label: MessageKey; max: number; unit: string; group: 'wind' | 'rig' }[] = [
+  { key: 'wind', label: 'sim.windFrom', max: 359, unit: '°', group: 'wind' },
+  { key: 'knots', label: 'sim.windSpeed', max: 32, unit: ' kn', group: 'wind' },
+  { key: 'main', label: 'sim.mainHalyard', max: 100, unit: '%', group: 'rig' },
+  { key: 'jib', label: 'sim.jibHalyard', max: 100, unit: '%', group: 'rig' },
+  { key: 'sheet', label: 'sim.mainsheet', max: 100, unit: '%', group: 'rig' },
+  { key: 'port', label: 'sim.jibPort', max: 100, unit: '%', group: 'rig' },
+  { key: 'starboard', label: 'sim.jibStbd', max: 100, unit: '%', group: 'rig' },
+]
+const ACCENT: Record<SliderKey, string> = { wind: '#68f6df', knots: '#68f6df', ...colors }
+
+const FORCE_COLORS = { true: '#68f6df', apparent: '#ff9a3c', boat: '#ffffff', drive: '#4ade80', side: '#f87171' }
+
+/** Solid arrow (shaft + head) that can be re-aimed every frame. */
+function makeArrow(color: string, radius: number) {
+  const mat = new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.92, depthTest: false })
+  const shaft = new T.Mesh(new T.CylinderGeometry(radius, radius, 1, 10), mat)
+  const head = new T.Mesh(new T.ConeGeometry(radius * 2.6, radius * 6, 14), mat)
+  const g = new T.Group()
+  g.add(shaft, head)
+  g.renderOrder = 10
+  shaft.renderOrder = head.renderOrder = 10
+  const up = new T.Vector3(0, 1, 0)
+  return {
+    group: g,
+    set(origin: T.Vector3, dir: T.Vector3, length: number) {
+      g.visible = length > 0.15
+      if (!g.visible) return
+      const headLen = Math.min(radius * 6, length * 0.45)
+      g.position.copy(origin)
+      g.quaternion.setFromUnitVectors(up, dir.clone().normalize())
+      shaft.scale.set(1, Math.max(0.001, length - headLen), 1)
+      shaft.position.y = (length - headLen) / 2
+      head.scale.setScalar(headLen / (radius * 6))
+      head.position.y = length - headLen / 2
+    },
+  }
+}
+
+/** Compass bearing → horizontal world direction (north = −z, east = +x). */
+const bearing = (deg: number) => new T.Vector3(Math.sin(deg * rad), 0, -Math.cos(deg * rad))
+
+interface Engine {
+  state: SimState
+  setFlag: (code: FlagCode) => void
+  setForces: (on: boolean) => void
+  reset: () => void
+  setHelm: (dir: number) => void
+  dispose: () => void
+}
+
+export function SimModule() {
+  const { t, lang } = useI18n()
+  const root = useRef<HTMLDivElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const engine = useRef<Engine | null>(null)
+  const tRef = useRef<Translate>(t)
+  tRef.current = t
+  const out = {
+    speed: useRef<HTMLElement>(null),
+    course: useRef<HTMLElement>(null),
+    awa: useRef<HTMLElement>(null),
+    pos: useRef<HTMLElement>(null),
+    hint: useRef<HTMLOutputElement>(null),
+    arrow: useRef<SVGPathElement>(null),
+    dot: useRef<SVGCircleElement>(null),
+  }
+  const [vals, setVals] = useState(() => pick(initial()))
+  const [forces, setForces] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    const el = root.current, cv = canvas.current
+    if (!el || !cv) return
+    let renderer: T.WebGLRenderer
+    try {
+      renderer = new T.WebGLRenderer({ canvas: cv, antialias: true })
+    } catch {
+      setFailed(true)
+      return
+    }
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.7))
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = T.PCFSoftShadowMap
+    const scene = new T.Scene()
+    // Haze so the city fades into the distance like on a real summer day.
+    scene.fog = new T.Fog(0xa9cdd8, 140, 640)
+    const camera = new T.PerspectiveCamera(42, 1, 0.08, 1400)
+    const controls = new OrbitControls(camera, renderer.domElement)
+    controls.enablePan = false
+    controls.enableDamping = true
+    controls.minDistance = 5
+    controls.maxDistance = 65
+    controls.maxPolarAngle = Math.PI * 0.49
+    controls.target.set(0, 5.45, 0)
+    // Start looking roughly north-west from the starboard quarter: sails in front of Amsterdam.
+    camera.position.set(17, 8.2, 22)
+    controls.saveState()
+
+    const resize = () => {
+      const w = el.clientWidth, h = el.clientHeight
+      renderer.setSize(w, h, false)
+      camera.aspect = w / h
+      camera.clearViewOffset()
+      if (w <= 600 && h > w) {
+        camera.fov = 65
+        camera.setViewOffset(w, h, 0, 125, w, h)
+      } else camera.fov = h < 720 ? 50 : 42
+      camera.updateProjectionMatrix()
+    }
+    const ro = new ResizeObserver(resize)
+    ro.observe(el)
+    resize()
+
+    const sea = ocean(scene)
+    const boat = yacht(scene)
+    const city = amsterdam(scene)
+    const s = initial()
+
+    const arrows = {
+      true: makeArrow(FORCE_COLORS.true, 0.13),
+      apparent: makeArrow(FORCE_COLORS.apparent, 0.13),
+      boat: makeArrow(FORCE_COLORS.boat, 0.1),
+      drive: makeArrow(FORCE_COLORS.drive, 0.14),
+      side: makeArrow(FORCE_COLORS.side, 0.14),
+    }
+    const forceGroup = new T.Group()
+    Object.values(arrows).forEach((a) => forceGroup.add(a.group))
+    forceGroup.visible = false
+    scene.add(forceGroup)
+
+    let helm = 0
+    let last = performance.now(), time = 0
+    renderer.setAnimationLoop((now) => {
+      const dt = Math.max(0, Math.min(0.1, (now - last) / 1000))
+      last = now
+      time += dt
+      const heading = s.heading
+      update(s, dt, helm)
+      // Keep the camera in the same place relative to the boat while it turns.
+      camera.position.sub(controls.target).applyAxisAngle(new T.Vector3(0, 1, 0), (heading - s.heading) * rad).add(controls.target)
+      controls.update()
+      const height = sea(s, time, dt)
+      boat.update(s, time, height)
+      city(time)
+      if (forceGroup.visible) aimForces(s, height)
+      instruments(s)
+      renderer.render(scene, camera)
+    })
+
+    function aimForces(st: SimState, y: number) {
+      const fwd = bearing(st.heading)
+      const stbd = bearing(st.heading + 90)
+      const flowTrue = bearing(st.wind).negate()
+      const flowApp = bearing(st.heading + st.apparent).negate()
+      const lenTrue = st.knots * 0.42, lenApp = st.apparentKnots * 0.42
+      // Wind arrows blow in from upwind and stop just short of the sails.
+      arrows.true.set(new T.Vector3(0, 8 + y, 0).addScaledVector(flowTrue, -(lenTrue + 3.5)), flowTrue, lenTrue)
+      arrows.apparent.set(new T.Vector3(0, 10.5 + y, 0).addScaledVector(flowApp, -(lenApp + 3.5)), flowApp, lenApp)
+      arrows.boat.set(new T.Vector3(0, 1.6 + y, 0).addScaledVector(fwd, 5.4), fwd, st.speed * 0.9)
+      // Sail force acts at the centre of effort, roughly a third of the way up the mast.
+      const ce = new T.Vector3(0, 5.5 + y, 0).addScaledVector(fwd, 1.1)
+      arrows.drive.set(ce, fwd, st.drive * 8)
+      const across = Math.sin(wrap(st.wind - st.heading) * rad) * st.knots
+      const leeward = stbd.clone().multiplyScalar(across >= 0 ? -1 : 1)
+      arrows.side.set(ce, leeward, Math.min(1, Math.abs(across * st.drive) / 18) * 7)
+    }
+
+    function instruments(st: SimState) {
+      const tr = tRef.current
+      const angle = wrap(st.wind - st.heading)
+      out.arrow.current?.setAttribute('transform', `rotate(${angle})`)
+      out.dot.current?.setAttribute('transform', `rotate(${st.apparent})`)
+      if (out.speed.current) out.speed.current.textContent = st.speed.toFixed(1) + ' kn'
+      if (out.course.current) out.course.current.textContent = String(Math.round(st.heading) % 360).padStart(3, '0') + '°'
+      if (out.awa.current)
+        out.awa.current.textContent = `${Math.round(Math.abs(st.apparent))}° ${st.apparent >= 0 ? tr('sim.side.s') : tr('sim.side.p')} · ${st.apparentKnots.toFixed(0)} kn`
+      if (out.pos.current) out.pos.current.textContent = tr(`sim.pos.${pointOfSail(Math.abs(angle))}` as MessageKey)
+      if (out.hint.current) {
+        const a = advice(st)
+        const tip = tr(`sim.hint.${a.tip}` as MessageKey, { heel: Math.round(Math.abs(st.heel) / rad) })
+        out.hint.current.textContent = a.tack ? `${tr(`sim.tack.${a.tack}` as MessageKey)} · ${tip}` : tip
+      }
+    }
+
+    // Keyboard steering while the simulator has focus (clicking it focuses it).
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement) return
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+      e.preventDefault()
+      helm = e.type === 'keydown' ? (e.key === 'ArrowLeft' ? -1 : 1) : 0
+    }
+    const focus = () => el.focus({ preventScroll: true })
+    const stopHelm = () => (helm = 0)
+    el.addEventListener('keydown', onKey)
+    el.addEventListener('keyup', onKey)
+    el.addEventListener('blur', stopHelm, true)
+    cv.addEventListener('pointerdown', focus)
+
+    engine.current = {
+      state: s,
+      setFlag: (code) => boat.setFlag(code),
+      setForces: (on) => {
+        forceGroup.visible = on
+      },
+      reset: () => {
+        Object.assign(s, initial())
+        controls.reset()
+      },
+      setHelm: (dir) => {
+        helm = dir
+      },
+      dispose: () => {
+        renderer.setAnimationLoop(null)
+        ro.disconnect()
+        el.removeEventListener('keydown', onKey)
+        el.removeEventListener('keyup', onKey)
+        el.removeEventListener('blur', stopHelm, true)
+        cv.removeEventListener('pointerdown', focus)
+        controls.dispose()
+        scene.traverse((o) => {
+          const m = o as T.Mesh
+          m.geometry?.dispose()
+          const mats = (Array.isArray(m.material) ? m.material : m.material ? [m.material] : []) as T.Material[]
+          mats.forEach((x) => {
+            ;(x as T.MeshStandardMaterial).map?.dispose()
+            x.dispose()
+          })
+        })
+        renderer.dispose()
+      },
+    }
+    return () => {
+      engine.current?.dispose()
+      engine.current = null
+    }
+    // The engine is built once; language and toggles are pushed in by the effects below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    engine.current?.setFlag(FLAG[lang])
+  }, [lang, failed])
+  useEffect(() => {
+    engine.current?.setForces(forces)
+  }, [forces])
+
+  const setValue = (key: SliderKey, v: number) => {
+    const s = engine.current?.state
+    if (s) {
+      s[key] = v
+      if (key === 'wind') s.turn = 0
+    }
+    setVals((old) => ({ ...old, [key]: v }))
+  }
+
+  const helmButton = (dir: number) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.currentTarget.setPointerCapture(e.pointerId)
+      engine.current?.setHelm(dir)
+    },
+    onLostPointerCapture: () => engine.current?.setHelm(0),
+  })
+
+  const slider = (cfg: (typeof SLIDERS)[number]) => (
+    <label key={cfg.key} className="control" style={{ ['--accent' as string]: ACCENT[cfg.key] }}>
+      <span>{t(cfg.label)}</span>
+      <b>
+        {vals[cfg.key]}
+        {cfg.unit}
+      </b>
+      <input
+        type="range"
+        min={0}
+        max={cfg.max}
+        value={vals[cfg.key]}
+        aria-label={t(cfg.label)}
+        onChange={(e) => setValue(cfg.key, e.currentTarget.valueAsNumber)}
+        onPointerUp={(e) => e.currentTarget.blur()}
+      />
+    </label>
+  )
+
+  return (
+    <div className="mx-auto max-w-6xl py-6 sm:px-4">
+      <Link to="/" className="text-sm text-sea-500 hover:underline">
+        ← {t('hub.title')}
+      </Link>
+      <h1 className="mt-2 text-3xl font-bold tracking-tight text-navy-900 dark:text-white">{t('sim.title')}</h1>
+      <p className="mt-2 max-w-3xl text-slate-600 dark:text-slate-300">{t('sim.intro')}</p>
+
+      <div ref={root} className="sail-sim mt-5" tabIndex={0} aria-label={t('sim.title')}>
+        {failed ? (
+          <p className="sim-error">{t('sim.webgl')}</p>
+        ) : (
+          <>
+            <canvas ref={canvas} className="view" aria-label={t('sim.scene')} />
+            <header>
+              <div className="panel stats">
+                <label>
+                  <span>{t('sim.speed')}</span>
+                  <strong ref={out.speed} />
+                </label>
+                <label>
+                  <span>{t('sim.heading')}</span>
+                  <strong ref={out.course} />
+                </label>
+                <label>
+                  <span>{t('sim.apparent')}</span>
+                  <strong ref={out.awa} />
+                </label>
+                <label className="pos">
+                  <span>{t('sim.pos')}</span>
+                  <strong ref={out.pos} />
+                </label>
+              </div>
+              <button type="button" className={`toggle${forces ? ' on' : ''}`} aria-pressed={forces} onClick={() => setForces((f) => !f)}>
+                ➹ {t('sim.forces')}
+              </button>
+              <button
+                type="button"
+                className="reset"
+                title={t('sim.reset')}
+                aria-label={t('sim.reset')}
+                onClick={() => {
+                  engine.current?.reset()
+                  setVals(pick(initial()))
+                }}
+              >
+                ↺
+              </button>
+            </header>
+            <section className="panel weather">
+              <div className="summary">{t('sim.trueWind')}</div>
+              <svg viewBox="-65 -65 130 130" width="132" role="img" aria-label={t('sim.windRel')}>
+                <circle r="52" fill="none" stroke="#ffffff77" strokeDasharray="1 5.807" strokeWidth="5" />
+                <path d="M0 0 -31 -42 A52 52 0 0 1 31 -42Z" fill="#ff966035" />
+                <path d="M0 -24Q14 -4 8 18H-8Q-14 -4 0 -24" fill="white" />
+                <path ref={out.arrow} d="M-3 -62H3V-42H9L0 -29 -9 -42H-3Z" fill="#68f6df" />
+                <circle ref={out.dot} cy="-51" r="4" fill="#ffb353" />
+              </svg>
+              {SLIDERS.filter((x) => x.group === 'wind').map(slider)}
+            </section>
+            <section className="panel rig">
+              <div className="summary">{t('sim.sailControls')}</div>
+              {SLIDERS.filter((x) => x.group === 'rig').map(slider)}
+              <div className="legend">
+                <span>{t('sim.ease')}</span>
+                <span>{t('sim.pull')}</span>
+              </div>
+            </section>
+            {forces && (
+              <ul className="panel forces" aria-label={t('sim.forces')}>
+                {(['true', 'apparent', 'boat', 'drive', 'side'] as const).map((k) => (
+                  <li key={k}>
+                    <i style={{ background: FORCE_COLORS[k] }} />
+                    {t(`sim.legend.${k}` as MessageKey)}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <footer>
+              <output ref={out.hint} />
+              <div className="panel helm">
+                <button type="button" className="steer" aria-label={t('sim.portHelm')} {...helmButton(-1)}>
+                  ◀
+                </button>
+                <button type="button" onClick={() => engine.current && maneuver(engine.current.state, false)}>
+                  {t('sim.tack')}
+                </button>
+                <button type="button" onClick={() => engine.current && maneuver(engine.current.state, true)}>
+                  {t('sim.gybe')}
+                </button>
+                <button type="button" className="steer" aria-label={t('sim.stbdHelm')} {...helmButton(1)}>
+                  ▶
+                </button>
+              </div>
+              <small>{t('sim.keys')}</small>
+            </footer>
+          </>
+        )}
+      </div>
+      <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{t('sim.scene')}</p>
+
+      <Theory />
+    </div>
+  )
+}
+
+function pick(s: SimState): Record<SliderKey, number> {
+  return { wind: s.wind, knots: s.knots, main: s.main, jib: s.jib, sheet: s.sheet, port: s.port, starboard: s.starboard }
+}
+
+function Theory() {
+  const { t } = useI18n()
+  return (
+    <section className="mt-10">
+      <h2 className="text-2xl font-bold tracking-tight text-navy-900 dark:text-white">{t('sim.theory.title')}</h2>
+      <div className="mt-4 grid gap-4 md:grid-cols-2">
+        {([1, 2, 3, 4, 5, 6] as const).map((n) => (
+          <article key={n} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/10 dark:bg-navy-900/60">
+            <h3 className="font-semibold text-navy-900 dark:text-white">{t(`sim.th${n}.t` as MessageKey)}</h3>
+            <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{t(`sim.th${n}.d` as MessageKey)}</p>
+          </article>
+        ))}
+      </div>
+      <div className="mt-6 rounded-xl border border-sky-200 bg-sky-50 p-5 dark:border-sky-400/20 dark:bg-sky-950/30">
+        <h3 className="font-semibold text-navy-900 dark:text-white">🧪 {t('sim.try.title')}</h3>
+        <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm text-slate-700 dark:text-slate-200">
+          {([1, 2, 3, 4] as const).map((n) => (
+            <li key={n}>{t(`sim.try${n}` as MessageKey)}</li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  )
+}

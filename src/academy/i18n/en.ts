@@ -1,4 +1,5 @@
 import { raceEn } from './race/en'
+import { simEn } from './sim/en'
 import { radioEn } from './radio/en'
 import { colregEn } from './colreg/en'
 import { celestialEn } from './celestial/en'
@@ -826,6 +827,7 @@ export const en = {
   ...celestialEn,
   ...colregEn,
   ...raceEn,
+  ...simEn,
   ...radioEn,
   ...ryaEn,
 }

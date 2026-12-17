@@ -1,4 +1,5 @@
 import { raceNl } from './race/nl'
+import { simNl } from './sim/nl'
 import { radioNl } from './radio/nl'
 import { colregNl } from './colreg/nl'
 import { celestialNl } from './celestial/nl'
@@ -828,6 +829,7 @@ export const nl: Messages = {
   ...celestialNl,
   ...colregNl,
   ...raceNl,
+  ...simNl,
   ...radioNl,
   ...ryaNl,
 }

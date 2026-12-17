@@ -31,6 +31,12 @@ const nav = [
   { href: "/academy", label: "Sailing Academy", key: "nav.academy" },
   { href: "/about", label: "About", key: "nav.about" },
 ];
+/** Shortcuts shown under "Sailing Academy" (hover/focus dropdown on desktop, indented links in the mobile menu). */
+const academyLinks = [
+  { href: "/academy/#/race", label: "Race", key: "nav.academy.race", icon: "🏁" },
+  { href: "/academy/#/simulator", label: "Sail simulator", key: "nav.academy.sim", icon: "🌬️" },
+  { href: "/academy/", label: "All modules", key: "nav.academy.all", icon: "🎓" },
+];
 const isActive = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
 const linkClass = (href: string) => [
   "whitespace-nowrap rounded-md px-2.5 py-1.5 transition-colors",
@@ -90,11 +96,37 @@ const linkClass = (href: string) => [
 
         <nav aria-label="Main" class="hidden items-center gap-0.5 text-sm lg:flex">
           {
-            nav.map((item) => (
-              <a href={url(item.href)} aria-current={isActive(item.href) ? "page" : undefined} class:list={linkClass(item.href)} data-i18n={item.key}>
-                {item.label}
-              </a>
-            ))
+            nav.map((item) =>
+              item.href === "/academy" ? (
+                <div class="group relative">
+                  <a
+                    href={url("/academy/")}
+                    aria-current={isActive(item.href) ? "page" : undefined}
+                    aria-haspopup="true"
+                    class:list={[linkClass(item.href), "inline-flex items-center gap-1"]}
+                  >
+                    <span data-i18n={item.key}>{item.label}</span>
+                    <svg class="h-3 w-3 opacity-70 transition-transform group-hover:rotate-180 group-focus-within:rotate-180" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"></path></svg>
+                  </a>
+                  <div class="invisible absolute left-0 top-full z-[600] pt-2 opacity-0 transition duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+                    <div class="min-w-52 rounded-xl bg-navy-900 p-1.5 shadow-xl ring-1 ring-white/15">
+                      {
+                        academyLinks.map((l) => (
+                          <a href={url(l.href)} class="flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-sky-100/90 hover:bg-white/10 hover:text-white">
+                            <span aria-hidden="true">{l.icon}</span>
+                            <span data-i18n={l.key}>{l.label}</span>
+                          </a>
+                        ))
+                      }
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <a href={url(item.href)} aria-current={isActive(item.href) ? "page" : undefined} class:list={linkClass(item.href)} data-i18n={item.key}>
+                  {item.label}
+                </a>
+              ),
+            )
           }
           <a
             href={url("/admin/")}
@@ -144,9 +176,18 @@ const linkClass = (href: string) => [
         <div class="grid gap-1 text-sm">
           {
             nav.map((item) => (
-              <a href={url(item.href)} aria-current={isActive(item.href) ? "page" : undefined} class:list={linkClass(item.href)} data-i18n={item.key}>
-                {item.label}
-              </a>
+              <>
+                <a href={url(item.href)} aria-current={isActive(item.href) ? "page" : undefined} class:list={linkClass(item.href)} data-i18n={item.key}>
+                  {item.label}
+                </a>
+                {item.href === "/academy" &&
+                  academyLinks.slice(0, 2).map((l) => (
+                    <a href={url(l.href)} class="ml-4 flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sky-100/80 hover:bg-white/10 hover:text-white">
+                      <span aria-hidden="true">{l.icon}</span>
+                      <span data-i18n={l.key}>{l.label}</span>
+                    </a>
+                  ))}
+              </>
             ))
           }
           <a href={url("/admin/")} rel="nofollow" class="mt-1 rounded-md border border-white/30 px-3 py-1.5 font-medium" data-i18n="nav.admin">Admin</a>

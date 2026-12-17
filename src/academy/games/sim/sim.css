@@ -1,0 +1,111 @@
+/* Sail simulator HUD: panels float over the 3D view inside the module's box. */
+.sail-sim {
+  position: relative;
+  height: clamp(560px, 78vh, 860px);
+  overflow: hidden;
+  border-radius: 1rem;
+  background: #12607a;
+  color: white;
+  font: 14px system-ui, sans-serif;
+  user-select: none;
+  outline: none;
+  box-shadow: 0 10px 30px #00192833;
+}
+.sail-sim:focus-visible { box-shadow: 0 0 0 3px #68f6df; }
+.sail-sim * { box-sizing: border-box; }
+.sail-sim .view { display: block; width: 100%; height: 100%; touch-action: none; }
+.sail-sim .sim-error { padding: 2rem; text-align: center; }
+.sail-sim .panel,
+.sail-sim button,
+.sail-sim output {
+  background: #062437da;
+  border: 1px solid #ffffff36;
+  border-radius: 17px;
+  box-shadow: 0 8px 30px #00192826;
+  backdrop-filter: blur(14px);
+}
+.sail-sim header,
+.sail-sim footer,
+.sail-sim .weather,
+.sail-sim .rig,
+.sail-sim .forces { position: absolute; }
+.sail-sim header {
+  top: 16px; left: 2%; right: 2%;
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  pointer-events: none;
+}
+.sail-sim .stats, .sail-sim .helm, .sail-sim .legend { display: flex; align-items: center; }
+.sail-sim .stats {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  padding: 12px 0; text-align: center; white-space: nowrap;
+}
+.sail-sim .stats label { padding: 0 20px; font-size: 10px; letter-spacing: 1px; color: #bcd3dd; text-transform: uppercase; }
+.sail-sim .stats label + label { border-left: 1px solid #ffffff30; }
+.sail-sim strong { display: block; color: white; font-size: 20px; letter-spacing: 0; font-variant-numeric: tabular-nums; text-transform: none; }
+.sail-sim button {
+  pointer-events: auto; color: white; padding: 10px 14px;
+  font: 600 14px system-ui; cursor: pointer; touch-action: none;
+}
+.sail-sim .reset { font-size: 22px; padding: 4px 13px; }
+.sail-sim .toggle { color: #70f5dc; }
+.sail-sim .toggle.on { background: #17717d; color: white; }
+.sail-sim button:hover, .sail-sim button:active { background: #17717d; }
+.sail-sim .weather, .sail-sim .rig { top: 52%; transform: translateY(-50%); padding: 17px; }
+.sail-sim .weather { left: 2%; width: 185px; text-align: center; }
+.sail-sim .rig { right: 2%; width: 242px; }
+.sail-sim .summary { font-size: 11px; letter-spacing: 1.6px; font-weight: 700; color: #a5e8ec; text-transform: uppercase; }
+.sail-sim .weather svg { margin: 10px auto 0; display: block; }
+.sail-sim .control { display: block; text-align: left; font-size: 13px; margin-top: 15px; }
+.sail-sim .control b, .sail-sim .legend span { float: right; color: var(--accent); font-variant-numeric: tabular-nums; }
+.sail-sim input[type='range'] {
+  display: block; width: 100%; height: 18px; margin: 6px 0 0;
+  cursor: ew-resize; accent-color: var(--accent);
+}
+.sail-sim .legend { justify-content: space-between; color: #bad1dc; font-size: 12px; margin-top: 10px; }
+.sail-sim .legend span { float: none; color: #bad1dc; }
+.sail-sim .forces {
+  left: 2%; bottom: 18px; margin: 0; padding: 10px 14px; list-style: none;
+  font-size: 12px; line-height: 1.7;
+}
+.sail-sim .forces i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; margin-right: 8px; vertical-align: middle; }
+.sail-sim footer {
+  bottom: 14px; left: 50%; transform: translateX(-50%);
+  text-align: center; white-space: nowrap;
+}
+.sail-sim .helm { padding: 6px; gap: 5px; width: max-content; margin: 9px auto; }
+.sail-sim .helm button { border-radius: 11px; background: #ffffff13; box-shadow: none; border-color: #ffffff22; }
+.sail-sim .helm button:hover, .sail-sim .helm button:active { background: #27828a; }
+.sail-sim .steer { color: #70f5dc; }
+.sail-sim small { text-shadow: 0 1px 4px #001829; font-size: 12px; }
+.sail-sim output { display: inline-block; padding: 6px 14px; font-size: 13px; }
+
+@media (max-width: 1100px) {
+  .sail-sim .stats .pos { display: none; }
+}
+@media (max-width: 850px), (max-height: 600px) {
+  .sail-sim header { top: 10px; }
+  .sail-sim .stats { left: 10px; transform: none; padding: 7px 0; }
+  .sail-sim .stats label { padding: 0 8px; font-size: 8px; }
+  .sail-sim strong { font-size: 14px; }
+  .sail-sim .toggle { padding: 8px 10px; font-size: 12px; }
+  .sail-sim .weather, .sail-sim .rig { padding: 10px; width: 160px; }
+  .sail-sim .summary { font-size: 9px; letter-spacing: 1px; }
+  .sail-sim .control { font-size: 11px; margin-top: 6px; }
+  .sail-sim .weather svg { width: 86px; }
+  .sail-sim footer { bottom: 7px; }
+  .sail-sim small { display: none; }
+  .sail-sim .helm button { padding: 9px 12px; }
+  .sail-sim output { font-size: 11px; }
+  .sail-sim .forces { bottom: auto; top: 62px; font-size: 10px; }
+}
+@media (max-width: 600px) {
+  .sail-sim { height: 720px; border-radius: 0; }
+  .sail-sim .stats { position: static; }
+  .sail-sim header { justify-content: space-between; }
+  .sail-sim .toggle span { display: none; }
+  .sail-sim .weather, .sail-sim .rig { top: auto; bottom: 108px; transform: none; width: 47%; height: 250px; }
+  .sail-sim .weather svg { width: 70px; margin-top: 4px; }
+  .sail-sim .control { margin-top: 4px; }
+  .sail-sim input[type='range'] { margin: 0; }
+  .sail-sim .legend { margin-top: 2px; font-size: 10px; }
+}
