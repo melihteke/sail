@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { botRace } from './bot'
 import courses from './courses.json'
-import { initialState, landProbe, polarSpeedKn, simulate, sideOfStart, step, windAt, type CourseData, type HelmEvent, type RaceState } from './sim'
+import {
+  initialState,
+  landProbe,
+  polarSpeedKn,
+  simulate,
+  sideOfStart,
+  SPIN_HOIST,
+  SPIN_UP,
+  spinFactor,
+  step,
+  windAt,
+  type CourseData,
+  type HelmEvent,
+  type RaceState,
+} from './sim'
 
 const list = courses as unknown as { meta: { id: string }; course: CourseData }[]
 const poel = list[0]!.course
@@ -45,6 +59,41 @@ describe('race model', () => {
     const a = windAt(poel.wind, 123, 50, -40)
     expect(windAt(poel.wind, 123, 50, -40)).toEqual(a)
     expect(windAt(poel.wind, 300, 50, -40)).not.toEqual(a)
+    // Locked: the server (0009_race_v2.sql) must produce exactly these numbers too.
+    expect(windAt(poel.wind, 300, 50, -40)).toEqual({ dir: 179.584035, tws: 13.390487 })
+  })
+
+  it('shifts the wind slowly and irregularly, never as a repeating wave', () => {
+    const dirs: number[] = []
+    for (let t = -60; t <= 1800; t += 10) dirs.push(windAt(poel.wind, t, 0, 0).dir - poel.wind.dir)
+    const steps = dirs.slice(1).map((d, i) => Math.abs(d - dirs[i]!))
+    expect(Math.max(...steps)).toBeLessThan(2.5)
+    expect(Math.max(...dirs) - Math.min(...dirs)).toBeGreaterThan(8)
+    // Not periodic: the first and second half of the race look different.
+    const half = dirs.length >> 1
+    const diff = dirs.slice(0, half).reduce((k, d, i) => k + Math.abs(d - dirs[i + half]!), 0) / half
+    expect(diff).toBeGreaterThan(1.5)
+  })
+
+  it('makes the spinnaker fast running deep and a brake when carried too high', () => {
+    expect(spinFactor(150)).toBeGreaterThan(1.15)
+    expect(spinFactor(110)).toBeGreaterThan(1)
+    expect(spinFactor(95)).toBeLessThan(0.75)
+    expect(spinFactor(60)).toBe(spinFactor(90))
+    const run = Math.round(poel.wind.dir + 180) % 360
+    let a: RaceState = { ...initialState(poel), t: 0, heading: run, speed: 2 }
+    let b = a
+    for (let i = 0; i < 60; i++) {
+      a = step(poel, a, run, 0)
+      b = step(poel, b, run, 1)
+      if (i === SPIN_HOIST - 1) expect(b.spin).toBe(1)
+      if (i === SPIN_HOIST - 2) expect(b.spin).toBe(0)
+    }
+    expect(b.speed).toBeGreaterThan(a.speed * 1.1)
+    const plain = simulate(poel, botRace(poel, step, initialState(poel)).events)
+    const spi = botRace(poel, step, initialState(poel), { spinnaker: true }).events
+    expect(spi.some((e) => e[1] === SPIN_UP)).toBe(true)
+    expect(simulate(poel, spi).time!).toBeLessThan(plain.time!)
   })
 
   it('is deterministic: the same helm log gives the same result', () => {

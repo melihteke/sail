@@ -149,6 +149,10 @@ function CourseDiagram({ t }: { t: Translate }) {
         <Badge key={s.n} {...s} />
       ))}
 
+      {/* spinnaker: hoist after bearing away at 1a, drop before the gate */}
+      <SpinTag x={64} y={118} label={`▲ ${t('rc.rules.spin.hoistShort')}`} />
+      <SpinTag x={74} y={410} label={`▼ ${t('rc.rules.spin.dropShort')}`} />
+
       {/* boat sailing the course */}
       <g>
         <path d="M9 0 L-7 -4.5 L-5 0 L-7 4.5Z" fill="#0b3a5c" stroke="#fff" strokeWidth="1" />
@@ -159,6 +163,69 @@ function CourseDiagram({ t }: { t: Translate }) {
 }
 
 const STEP_COLORS = [ROUND, UP, ROUND, DOWN, ROUND, UP]
+
+const SPI = '#dc2626'
+/** Small spinnaker glyph with a label, used on the course diagram. */
+function SpinTag({ x, y, label }: { x: number; y: number; label: string }) {
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <path d="M-7 6 C-9 -1 -5 -8 0 -8 C5 -8 9 -1 7 6 Q0 3.5 -7 6Z" fill={SPI} stroke="#fff" strokeWidth="1" />
+      <path d="M-2.6 -7.5 Q-3.6 0 -2.6 4.6 M2.6 -7.5 Q3.6 0 2.6 4.6" stroke="#fff" strokeWidth="1.3" fill="none" />
+      <text x="-11" y="4" textAnchor="end" fontSize="10" fontWeight="700" fill={SPI}>
+        {label}
+      </text>
+    </g>
+  )
+}
+
+/** Where the spinnaker pays: true wind angles on one side of the boat (the other side is the mirror image). */
+const SPIN_ZONES = [
+  { from: 0, to: 40, color: '#ef4444', key: 'rc.rules.nogo' },
+  { from: 40, to: 95, color: '#2563eb', key: 'rc.rules.spin.zone.jib' },
+  { from: 95, to: 110, color: '#f59e0b', key: 'rc.rules.spin.zone.marginal' },
+  { from: 110, to: 180, color: '#16a34a', key: 'rc.rules.spin.zone.spin' },
+] as const
+
+function SpinDiagram({ t }: { t: Translate }) {
+  const cx = 56
+  const cy = 92
+  const r = 74
+  const p = (a: number, rr = r): Pt => [cx + Math.sin((a * Math.PI) / 180) * rr, cy - Math.cos((a * Math.PI) / 180) * rr]
+  return (
+    <svg viewBox="0 0 170 184" className="h-52 w-48 shrink-0" role="img" aria-label={t('rc.rules.spinTitle')}>
+      <rect width="170" height="184" rx="12" fill="#e0f2fe" />
+      {SPIN_ZONES.map((z) => {
+        const [x0, y0] = p(z.from)
+        const [x1, y1] = p(z.to)
+        return <path key={z.key} d={`M${cx} ${cy} L${x0} ${y0} A${r} ${r} 0 0 1 ${x1} ${y1} Z`} fill={z.color} opacity="0.28" stroke={z.color} strokeWidth="1" />
+      })}
+      {[40, 95, 110, 150].map((a) => {
+        const [x, y] = p(a, r + 9)
+        return (
+          <text key={a} x={x} y={y + 3} textAnchor="middle" fontSize="8.5" fontWeight="600" fill="#334155">
+            {a}°
+          </text>
+        )
+      })}
+      {/* best downwind angle with the spinnaker */}
+      <line x1={cx} y1={cy} x2={p(150)[0]} y2={p(150)[1]} stroke="#16a34a" strokeWidth="2" strokeDasharray="4 3" />
+      {/* wind */}
+      <circle cx={cx} cy={8} r="2.6" fill="#0b3a5c" />
+      <line x1={cx} y1={8} x2={cx} y2={30} stroke="#0b3a5c" strokeWidth="2.6" strokeLinecap="round" />
+      <path d={`M${cx} 37 L${cx - 4} 29 L${cx + 4} 29Z`} fill="#0b3a5c" />
+      <text x={cx - 6} y={22} textAnchor="end" fontSize="9" fontWeight="600" fill="#0b3a5c">
+        {t('rc.wind')}
+      </text>
+      {/* boat on a deep run with the spinnaker set */}
+      <g transform={`translate(${cx} ${cy}) rotate(150) scale(1.25)`}>
+        <path d="M0 -11 C4 -7 4.5 0 3.6 8 L-3.6 8 C-4.5 0 -4 -7 0 -11Z" fill="#0b3a5c" stroke="#fff" strokeWidth="1" />
+        <path d="M-6 -15 C-8 -21 -4 -26 0 -26 C4 -26 8 -21 6 -15 Q0 -17 -6 -15Z" fill={SPI} stroke="#fff" strokeWidth="0.8" />
+      </g>
+    </svg>
+  )
+}
+
+const SPIN_TIPS = ['hoist', 'carry', 'high', 'gybe', 'drop'] as const
 
 /** Small picture of the triangle course: 1 upwind, 2 to the side, 3 downwind, all left to port. */
 function TriangleDiagram({ t }: { t: Translate }) {
@@ -186,7 +253,7 @@ function TriangleDiagram({ t }: { t: Translate }) {
 }
 const SEQUENCE = ['warning', 'prep', 'oneMinute', 'start'] as const
 const RULES = ['r26', 'r29', 'r28', 'r10', 'r11', 'r13', 'r18', 'r31', 'r44'] as const
-const TACTICS = ['shifts', 'puffs', 'laylines', 'startEnd', 'gate', 'shore'] as const
+const TACTICS = ['shifts', 'persistent', 'puffs', 'laylines', 'startEnd', 'gate', 'shore'] as const
 
 export function RaceRules({ t }: { t: Translate }) {
   return (
@@ -237,6 +304,40 @@ export function RaceRules({ t }: { t: Translate }) {
               <p className="mt-1 text-slate-600 dark:text-slate-300">{t('rc.rules.triangle')}</p>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section>
+        <h2 className="text-lg font-semibold text-navy-900 dark:text-white">{t('rc.rules.spinTitle')}</h2>
+        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{t('rc.rules.spinText')}</p>
+        <div className="mt-3 grid items-start gap-4 md:grid-cols-[12rem_minmax(0,1fr)]">
+          <div className="mx-auto">
+            <SpinDiagram t={t} />
+            <ul className="mt-2 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+              {SPIN_ZONES.map((z) => (
+                <li key={z.key} className="flex items-center gap-1.5">
+                  <span className="h-2.5 w-4 rounded-sm" style={{ background: z.color, opacity: 0.6 }} />
+                  {z.from}–{z.to}°: {t(z.key)}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <ol className="grid gap-3 sm:grid-cols-2">
+            {SPIN_TIPS.map((k, i) => (
+              <li key={k} className="flex gap-3 rounded-xl border border-slate-200 bg-white p-3 text-sm dark:border-white/10 dark:bg-navy-900/60">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white" style={{ background: k === 'high' ? SPI : k === 'gybe' ? ROUND : DOWN }}>
+                  {i + 1}
+                </span>
+                <div>
+                  <p className="font-semibold">{t(`rc.rules.spin.${k}.t` as MessageKey)}</p>
+                  <p className="mt-0.5 text-slate-600 dark:text-slate-300">{t(`rc.rules.spin.${k}` as MessageKey)}</p>
+                </div>
+              </li>
+            ))}
+            <li className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-slate-700 sm:col-span-2 dark:border-sky-400/20 dark:bg-sky-950/30 dark:text-slate-200">
+              🎮 {t('rc.rules.spin.game')}
+            </li>
+          </ol>
         </div>
       </section>
 

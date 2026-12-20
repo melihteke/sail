@@ -1,4 +1,4 @@
-import { landProbe, norm180, norm360, type CourseData, type HelmEvent, type RaceState, type XY } from './sim'
+import { landProbe, norm180, norm360, SPIN_DOWN, SPIN_UP, type CourseData, type HelmEvent, type RaceState, type XY } from './sim'
 
 /**
  * A simple autopilot that sails the course by the book (close-hauled upwind, VMG angles downwind,
@@ -30,11 +30,21 @@ export function waypoints(c: CourseData): XY[][] {
   }
   return out
 }
+/** Whole degrees 0–359 (359.6 must become 0, not 360: 360 is the spinnaker code). */
+const deg360 = (h: number) => Math.round(norm360(h)) % 360
+
 export interface Bot {
   helm: (s: RaceState) => number
 }
 
-export function createBot(c: CourseData, opts: { upwindTwa?: number; downwindTwa?: number } = {}): Bot {
+export interface BotOptions {
+  upwindTwa?: number
+  downwindTwa?: number
+  /** Hoist the spinnaker when sailing deep (TWA ≥ 130°) and drop it when coming up (below 110°). */
+  spinnaker?: boolean
+}
+
+export function createBot(c: CourseData, opts: BotOptions = {}): Bot {
   const upTwa = opts.upwindTwa ?? 45
   const downTwa = opts.downwindTwa ?? 150
   const wps = waypoints(c)
@@ -87,10 +97,10 @@ export function createBot(c: CourseData, opts: { upwindTwa?: number; downwindTwa
       if (s.leg === 0) {
         if (s.t < -12 && !s.ocs) {
           const d = Math.hypot(preStart[0] - s.x, preStart[1] - s.y)
-          return Math.round(norm360(d < 12 ? s.windDir : steer(s, toward(s, preStart))))
+          return deg360(d < 12 ? s.windDir : steer(s, toward(s, preStart)))
         }
         tack = 1
-        return Math.round(norm360(s.ocs ? s.windDir + 180 : s.windDir - upTwa))
+        return deg360(s.ocs ? s.windDir + 180 : s.windDir - upTwa)
       }
       if (s.leg !== leg) {
         leg = s.leg
@@ -98,7 +108,7 @@ export function createBot(c: CourseData, opts: { upwindTwa?: number; downwindTwa
         tack = 0
       }
       const list = wps[leg - 1]
-      if (!list) return Math.round(s.target)
+      if (!list) return deg360(s.target)
       let p = list[Math.min(idx, list.length - 1)]!
       if (Math.hypot(p[0] - s.x, p[1] - s.y) < 12) {
         // Reached the last point without completing the leg: go round again.
@@ -106,24 +116,38 @@ export function createBot(c: CourseData, opts: { upwindTwa?: number; downwindTwa
         tack = 0
         p = list[idx]
       }
-      return Math.round(norm360(steer(s, toward(s, p), Math.hypot(p[0] - s.x, p[1] - s.y))))
+      return deg360(steer(s, toward(s, p), Math.hypot(p[0] - s.x, p[1] - s.y)))
     },
   }
 }
 
 /** Sail a course with the bot, returning the helm events (only changes) and the final state. */
-export function botRace(c: CourseData, step: (c: CourseData, s: RaceState, target: number) => RaceState, init: RaceState, opts?: Parameters<typeof createBot>[1]) {
+export function botRace(
+  c: CourseData,
+  step: (c: CourseData, s: RaceState, target: number, spinWant?: number) => RaceState,
+  init: RaceState,
+  opts?: BotOptions,
+) {
   const bot = createBot(c, opts)
   const events: HelmEvent[] = []
   let s = init
   let last = s.target
+  let spin = 0
   while (s.status === 'racing') {
     const h = bot.helm(s)
     if (h !== last) {
       events.push([s.t, h])
       last = h
     }
-    s = step(c, s, h)
+    if (opts?.spinnaker) {
+      const twa = Math.abs(norm180(s.windDir - h))
+      const want = s.leg > 0 && (spin ? twa >= 110 : twa >= 130) ? 1 : 0
+      if (want !== spin) {
+        events.push([s.t, want ? SPIN_UP : SPIN_DOWN])
+        spin = want
+      }
+    }
+    s = step(c, s, h, spin)
   }
   return { events, final: s }
 }

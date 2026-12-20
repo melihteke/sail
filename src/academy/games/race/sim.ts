@@ -1,6 +1,6 @@
 /**
  * Deterministic race simulation. The same model runs in the browser (live game) and in Postgres
- * (supabase/migrations/0003_race.sql, `race_simulate`), which re-sails every submitted race from the
+ * (supabase/migrations/0003_race.sql, replaced by 0009_race_v2.sql, `race_simulate`), which re-sails every submitted race from the
  * player's helm commands. Keep both in step: every intermediate value is rounded to a fixed precision
  * so tiny libm differences cannot change a result.
  *
@@ -15,6 +15,20 @@ export const ACCEL = 0.3
 export const MAX_SPEED = 4.5
 /** Simulated seconds per real second in the browser. */
 export const SPEEDUP = 8
+/** Helm log codes after the headings 0–359: hoist and drop the spinnaker. */
+export const SPIN_UP = 360
+export const SPIN_DOWN = 361
+/** Seconds of crew work to hoist / drop the spinnaker, and the speed kept meanwhile. */
+export const SPIN_HOIST = 8
+export const SPIN_DROP = 6
+export const SPIN_WORK = 0.9
+/** Speed kept through a gybe with the spinnaker up (pole and sheets to swap). */
+export const SPIN_GYBE = 0.8
+/**
+ * Spinnaker on top of the polar, by true wind angle: a big gain running deep, break-even around
+ * 107°, and too tight (below ~95°) it overpowers the boat, which broaches and slows right down.
+ */
+export const SPIN = { twa: [90, 100, 115, 135, 155, 180], f: [0.55, 0.85, 1.08, 1.16, 1.2, 1.17] }
 const RAY = 400
 
 const b64 = (s: string): Uint8Array => {
@@ -39,14 +53,14 @@ export interface CourseWind {
   /** Mean direction the wind blows from (deg) and mean speed (kn). */
   dir: number
   speed: number
-  /** Oscillating shifts: [amplitude deg, period s, phase rad]. */
+  /** Irregular oscillating shifts: [amplitude deg, seconds between random knots, seed (as a phase)]. */
   shifts: [number, number, number][]
   /** Persistent difference across the course: amplitude (deg) and wavelength (m). */
   spatialAmp: number
   spatialWave: number
-  /** Slow change of strength: [fraction, period s, phase rad]. */
+  /** Slow change of strength: [fraction, seconds between knots, seed]; the seed also drives the slow trend. */
   gust: [number, number, number]
-  /** Puffs moving downwind: [fraction, wavelength m, period s, cross wavelength m, cross phase rad]. */
+  /** Puff/lull patches drifting downwind: [fraction, 2 × patch length m, s to drift 2 patch lengths, 2 × patch width m, seed]. */
   puff: [number, number, number, number, number]
 }
 
@@ -165,20 +179,86 @@ export function polarSpeedKn(twaAbs: number, tws: number): number {
   return (top + (bottom - top) * ti) * factor
 }
 
-/** Wind (from-direction deg, speed kn) at a time (s after the gun, negative before) and place. */
+/** Speed factor with the spinnaker flying at a true wind angle (0–180). */
+export function spinFactor(twaAbs: number): number {
+  const { twa, f } = SPIN
+  if (twaAbs <= twa[0]!) return f[0]!
+  let i = 0
+  while (i < twa.length - 2 && twa[i + 1]! < twaAbs) i++
+  return f[i]! + ((f[i + 1]! - f[i]!) * (twaAbs - twa[i]!)) / (twa[i + 1]! - twa[i]!)
+}
+
+/**
+ * Deterministic pseudo-random value in [0, 1) for knot `i` of a noise channel. Only small integers
+ * (exact in doubles and in Postgres bigint) and one division, so browser and server agree bit for bit.
+ */
+const NOISE_M = 65521
+export function noiseHash(seed: number, i: number): number {
+  let h = (((seed + i * 7919) % NOISE_M) + NOISE_M) % NOISE_M
+  h = (h * h + 12345) % NOISE_M
+  h = (h * h + 54321) % NOISE_M
+  return h / NOISE_M
+}
+
+/**
+ * Smooth random curve in [-1, 1] (roughly) through random knots every `k` seconds (Catmull-Rom).
+ * Unlike a sine it never repeats: shifts come at irregular times and sizes.
+ */
+export function smoothNoise(seed: number, t: number, k: number): number {
+  const i = Math.floor(t / k)
+  const u = (t - i * k) / k
+  const p0 = 2 * noiseHash(seed, i - 1) - 1
+  const p1 = 2 * noiseHash(seed, i) - 1
+  const p2 = 2 * noiseHash(seed, i + 1) - 1
+  const p3 = 2 * noiseHash(seed, i + 2) - 1
+  const u2 = u * u
+  const u3 = u2 * u
+  return 0.5 * (2 * p1 + (p2 - p0) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 + (3 * p1 - p0 - 3 * p2 + p3) * u3)
+}
+
+/** Smooth random field in [0, 1] over a grid with unit cells (value noise): puff and lull patches. */
+export function patchNoise(seed: number, u: number, v: number): number {
+  const i = Math.floor(u)
+  const j = Math.floor(v)
+  const fu = u - i
+  const fv = v - j
+  const su = fu * fu * (3 - 2 * fu)
+  const sv = fv * fv * (3 - 2 * fv)
+  const h00 = noiseHash(seed + j * 313, i)
+  const h10 = noiseHash(seed + j * 313, i + 1)
+  const h01 = noiseHash(seed + (j + 1) * 313, i)
+  const h11 = noiseHash(seed + (j + 1) * 313, i + 1)
+  const a = h00 + (h10 - h00) * su
+  const b = h01 + (h11 - h01) * su
+  return a + (b - a) * sv
+}
+
+/** Seconds between the knots of the slow, persistent wind trend. */
+export const TREND_KNOT = 600
+const seedOf = (phase: number) => Math.floor(phase * 1000 + 0.5)
+
+/**
+ * Wind (from-direction deg, speed kn) at a time (s after the gun, negative before) and place.
+ * Direction = mean + slow persistent trend + irregular oscillations + a fixed difference across the
+ * course. Strength = mean × slow gusts × puff/lull patches that drift downwind. All random parts are
+ * seeded from the course data, so every sailor (and the server) gets the same wind.
+ */
 export function windAt(w: CourseWind, t: number, x: number, y: number): { dir: number; tws: number } {
   const a = rad(w.dir)
   const cross = x * Math.cos(a) - y * Math.sin(a)
   const along = -(x * Math.sin(a) + y * Math.cos(a))
-  let dir = w.dir
-  for (const [amp, period, phase] of w.shifts) dir += amp * Math.sin((TWO_PI * t) / period + phase)
-  dir += w.spatialAmp * Math.sin((TWO_PI * cross) / w.spatialWave)
+  const [sa0, sp0, sh0] = w.shifts[0] ?? [0, 1, 0]
+  const [sa1, sp1, sh1] = w.shifts[1] ?? [0, 1, 0]
   const [ga, gp, gph] = w.gust
   const [pa, pw, pp, cw, cph] = w.puff
-  const wave = Math.sin(TWO_PI * (along / pw - t / pp))
-  const puff = wave > 0 ? wave * wave : 0
-  const spread = 0.6 + 0.4 * Math.sin((TWO_PI * cross) / cw + cph)
-  const tws = w.speed * (1 + ga * Math.sin((TWO_PI * t) / gp + gph) + pa * puff * spread)
+  const gseed = seedOf(gph)
+  let dir = w.dir
+  dir += sa0 * 0.7 * smoothNoise(gseed + 101, t, TREND_KNOT)
+  dir += sa0 * smoothNoise(seedOf(sh0), t, sp0)
+  dir += sa1 * 0.5 * smoothNoise(seedOf(sh1), t, sp1)
+  dir += w.spatialAmp * Math.sin((TWO_PI * cross) / w.spatialWave)
+  const patch = patchNoise(seedOf(cph), (along - (t * pw) / pp) / (pw * 0.5), cross / (cw * 0.5))
+  const tws = w.speed * (1 + ga * smoothNoise(gseed, t, gp) + pa * 1.2 * (patch - 0.5))
   return { dir: q(norm360(dir), 1e6), tws: q(tws, 1e6) }
 }
 
@@ -265,6 +345,10 @@ export interface RaceState {
   twa: number
   windDir: number
   tws: number
+  /** Spinnaker: 1 = up, 0 = down; `spinWant` is the crew's order, `spinT` seconds of hoist/drop work left. */
+  spin: number
+  spinWant: number
+  spinT: number
 }
 
 export function initialState(c: CourseData): RaceState {
@@ -289,6 +373,9 @@ export function initialState(c: CourseData): RaceState {
     twa,
     windDir: w.dir,
     tws: w.tws,
+    spin: 0,
+    spinWant: 0,
+    spinT: 0,
   }
 }
 
@@ -299,17 +386,23 @@ export function sideOfStart(c: CourseData, x: number, y: number): number {
   return crossOf(px - cx, py - cy, x - cx, y - cy) * c.preSign > 0 ? -1 : 1
 }
 
-/** Advance one second. `target` is the heading the helm steers for (integer degrees). */
-export function step(c: CourseData, s: RaceState, target: number): RaceState {
+/**
+ * Advance one second. `target` is the heading the helm steers for (integer degrees), `spinWant`
+ * whether the crew should have the spinnaker up (1) or down (0).
+ */
+export function step(c: CourseData, s: RaceState, target: number, spinWant = s.spinWant): RaceState {
   if (s.status !== 'racing') return s
   const k = s.t
-  const n: RaceState = { ...s, target }
+  const n: RaceState = { ...s, target, spinWant }
   const diff = norm180(target - s.heading)
   const turn = diff > TURN_RATE ? TURN_RATE : diff < -TURN_RATE ? -TURN_RATE : diff
   n.heading = q(norm360(s.heading + turn), 1e6)
   const w = windAt(c.wind, k, s.x, s.y)
   const twa = norm180(w.dir - n.heading)
-  const vt = (polarSpeedKn(Math.abs(twa), w.tws) * 1852) / 3600
+  let spinT = s.spinT
+  if (spinT === 0 && spinWant !== s.spin) spinT = spinWant === 1 ? SPIN_HOIST : SPIN_DROP
+  const f = spinT > 0 ? SPIN_WORK : s.spin === 1 ? spinFactor(Math.abs(twa)) : 1
+  const vt = (polarSpeedKn(Math.abs(twa), w.tws) * f * 1852) / 3600
   n.speed = q(s.speed + (vt - s.speed) * ACCEL, 1e6)
   const h = rad(n.heading)
   n.x = q(s.x + n.speed * Math.sin(h), 1e3)
@@ -320,14 +413,22 @@ export function step(c: CourseData, s: RaceState, target: number): RaceState {
   n.tws = w.tws
 
   const side = twa > 0 ? 1 : twa < 0 ? -1 : s.side
+  let spinGybe = false
   if (side !== s.side) {
     if (k >= 0) {
       if (Math.abs(twa) < 90) n.tacks++
       else n.gybes++
     }
+    spinGybe = Math.abs(twa) >= 90 && s.spin === 1
     n.side = side
   }
   if (k >= 0) n.distance = q(s.distance + n.speed, 1e3)
+  if (spinGybe) n.speed = q(n.speed * SPIN_GYBE, 1e6)
+  if (spinT > 0) {
+    spinT--
+    if (spinT === 0) n.spin = 1 - s.spin
+  }
+  n.spinT = spinT
 
   const [bx0, by0, bx1, by1] = c.bounds
   if (n.x < bx0 || n.x > bx1 || n.y < by0 || n.y > by1) {
@@ -372,11 +473,13 @@ export function step(c: CourseData, s: RaceState, target: number): RaceState {
         }
       }
     }
-  }  if (n.t >= TIME_LIMIT) n.status = 'timeout'
+  }
+  if (n.t >= TIME_LIMIT) n.status = 'timeout'
   return n
 }
 
-export type HelmEvent = [tick: number, heading: number]
+/** A helm command: a heading (0–359) or SPIN_UP / SPIN_DOWN, from that tick on. */
+export type HelmEvent = [tick: number, command: number]
 
 export interface RaceResult {
   status: Exclude<RaceStatus, 'racing'>
@@ -391,12 +494,18 @@ export function simulate(c: CourseData, events: HelmEvent[]): RaceResult {
   let s = initialState(c)
   let e = 0
   let target = s.target
+  let spin = 0
   while (s.status === 'racing') {
     while (e < events.length && events[e][0] <= s.t) {
-      if (events[e][0] === s.t) target = events[e][1]
+      if (events[e][0] === s.t) {
+        const v = events[e][1]
+        if (v === SPIN_UP) spin = 1
+        else if (v === SPIN_DOWN) spin = 0
+        else target = v
+      }
       e++
     }
-    s = step(c, s, target)
+    s = step(c, s, target, spin)
   }
   return {
     status: s.status as RaceResult['status'],

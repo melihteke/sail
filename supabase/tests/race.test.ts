@@ -4,7 +4,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import courses from "../../src/academy/games/race/courses.json";
 import { botRace } from "../../src/academy/games/race/bot";
-import { initialState, simulate, step, type CourseData, type HelmEvent } from "../../src/academy/games/race/sim";
+import { initialState, simulate, SPIN_DOWN, SPIN_UP, step, type CourseData, type HelmEvent } from "../../src/academy/games/race/sim";
 
 // The server must reach exactly the same result as the browser for every helm log.
 
@@ -48,7 +48,7 @@ const list = courses as unknown as { meta: { id: string }; course: CourseData }[
 describe("race simulation: browser and server agree", () => {
   for (const { meta, course } of list) {
     it(`${meta.id}: autopilot races finish with identical results`, async () => {
-      for (const opts of [{}, { upwindTwa: 42, downwindTwa: 140 }, { upwindTwa: 50, downwindTwa: 160 }]) {
+      for (const opts of [{}, { spinnaker: true }, { upwindTwa: 42, downwindTwa: 140, spinnaker: true }, { upwindTwa: 50, downwindTwa: 160 }]) {
         const { events, final } = botRace(course, step, initialState(course), opts);
         const js = simulate(course, events);
         expect(js.time).toBe(final.finishTime);
@@ -57,13 +57,14 @@ describe("race simulation: browser and server agree", () => {
       }
     }, 60_000);
 
-    it(`${meta.id}: random helming (crashes, recalls, time-outs) matches`, async () => {
+    it(`${meta.id}: random helming (crashes, recalls, time-outs, spinnaker) matches`, async () => {
       const rand = rng(meta.id.length * 7919);
       for (let n = 0; n < 4; n++) {
         const events: HelmEvent[] = [];
         let t = -60;
         while (t < 1500) {
           events.push([t, Math.floor(rand() * 360)]);
+          if (rand() < 0.4) events.push([t, rand() < 0.5 ? SPIN_UP : SPIN_DOWN]);
           t += 5 + Math.floor(rand() * 120);
         }
         const js = simulate(course, events);
@@ -101,7 +102,7 @@ async function start(name: string) {
 
 async function submit(session: string, events: HelmEvent[], ageSeconds = 600) {
   await db.query(`update public.race_sessions set started_at = now() - make_interval(secs => $2) where id = $1`, [session, ageSeconds]);
-  return (await as("anon", () => db.query<{ r: Record<string, unknown> }>(`select public.race_submit($1, $2::jsonb) as r`, [session, JSON.stringify(events)]))).rows[0]!.r;
+  return (await as("anon", () => db.query<{ r: Record<string, unknown> }>(`select public.race_submit_v2($1, $2::jsonb) as r`, [session, JSON.stringify(events)]))).rows[0]!.r;
 }
 
 describe("race API", () => {
@@ -133,10 +134,21 @@ describe("race API", () => {
   });
 
   it("rejects malformed helm logs", async () => {
-    for (const bad of [[[0, 400]], [[10, 5], [5, 5]], [[0.5, 10]], [["a", 1]], [[1, 2, 3]]]) {
+    for (const bad of [[[0, 400]], [[0, 362]], [[0, -1]], [[10, 5], [5, 5]], [[0.5, 10]], [["a", 1]], [[1, 2, 3]]]) {
       const session = await start("Tester");
       expect(await attempt(() => submit(session, bad as HelmEvent[]))).toContain("invalid helm log");
     }
+  });
+
+  it("accepts spinnaker orders and refuses the old submit of version 1 clients", async () => {
+    const spi = botRace(poel.course, step, initialState(poel.course), { spinnaker: true }).events;
+    expect(spi.some((e) => e[1] === SPIN_UP)).toBe(true);
+    const r = await submit(await start("Spinnaker"), spi);
+    expect(r).toMatchObject({ status: "finished", accepted: true });
+    expect(Number(r.time)).toBe(simulate(poel.course, spi).time);
+    const session = await start("Oldie");
+    const old = attempt(() => as("anon", () => db.query(`select public.race_submit($1, $2::jsonb)`, [session, JSON.stringify(finishing)])));
+    expect(await old).toContain("outdated client");
   });
 
   it("keeps one best entry per name", async () => {

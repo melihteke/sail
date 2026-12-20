@@ -588,7 +588,7 @@ async function build(spec: Spec) {
     puff: [r3(0.22 + rnd() * 0.12), Math.round(Math.max(220, best.L * 0.45)), Math.round(50 + rnd() * 30), Math.round(best.L * 0.7), phase()],
   };
 
-  const bot = botRace(course, step, initialState(course));
+  const bot = botRace(course, step, initialState(course), { spinnaker: true });
   const size = course.mask ? `${Math.round((course.mask.bits.length + course.mask.dist.length) / 1024)} KB grid` : `${course.water.flat().reduce((k, r) => k + r.length, 0) + course.land.reduce((k, r) => k + r.length, 0)} vertices`;
   console.log(
     `${spec.id}: ${spec.type}, wind ${best.dir}° ${spec.wind[2]} kn, leg ${best.L} m, clearance ${Math.round(best.score)} m, ${size} → bot ${bot.final.status} ${bot.final.finishTime ?? "-"} s, ${bot.final.tacks} tacks, ${bot.final.gybes} gybes`,

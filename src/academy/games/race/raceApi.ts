@@ -76,7 +76,7 @@ export function startRace(courseId: string, name: string) {
 }
 
 export async function submitRace(session: string, events: HelmEvent[]) {
-  const r = await rest<SubmitResult>('rpc/race_submit', { method: 'POST', body: JSON.stringify({ p_session: session, p_events: events }) })
+  const r = await rest<SubmitResult>('rpc/race_submit_v2', { method: 'POST', body: JSON.stringify({ p_session: session, p_events: events }) })
   return { ...r, time: r.time === null ? null : Number(r.time), best_time: r.best_time == null ? undefined : Number(r.best_time) }
 }
 
