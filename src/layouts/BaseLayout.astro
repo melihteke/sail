@@ -226,12 +226,18 @@ const linkClass = (href: string) => [
       );
       const toggle = document.getElementById("menu-toggle");
       const menu = document.getElementById("mobile-menu");
-      toggle?.addEventListener("click", () => {
-        const open = menu!.hidden;
-        menu!.hidden = !open;
+      const setMenu = (open: boolean) => {
+        if (!toggle || !menu) return;
+        menu.hidden = !open;
         toggle.setAttribute("aria-expanded", String(open));
         toggle.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+      };
+      toggle?.addEventListener("click", () => setMenu(menu!.hidden !== false));
+      // Academy links only change the hash on the same page, so close the menu explicitly.
+      menu?.addEventListener("click", (e) => {
+        if (e.target instanceof Element && e.target.closest("a")) setMenu(false);
       });
+      window.addEventListener("hashchange", () => setMenu(false));
 
       const applyLang = (lang: Lang) => {
         const dict = SITE_STRINGS[lang];
