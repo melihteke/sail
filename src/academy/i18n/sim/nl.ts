@@ -5,7 +5,7 @@ export const simNl: Record<keyof typeof simEn, string> = {
   'game.sim.desc': 'Een 3D-jacht voor Amsterdam: sturen, zeilen hijsen en trimmen en zien hoe wind, schijnbare wind en trim een boot laten varen.',
   'sim.title': 'Zeilsimulator',
   'sim.intro':
-    'Zeil een jacht van 9 m op het IJ voor Amsterdam. Verander de wind, hijs en trim de zeilen, stuur, ga overstag en gijp, en kijk wat de boot doet. Zet de krachtpijlen aan om te zien waarom.',
+    'Zeil Caria, een jacht van 9 m, op het IJ voor Amsterdam. Verander de wind, hijs en trim de zeilen, stuur, ga overstag en gijp, en kijk wat de boot doet. Zet de krachtpijlen aan om te zien waarom.',
   'sim.scene': 'Amsterdam aan de horizon · sleep om rond te kijken',
   'sim.webgl': 'Je browser kan geen 3D-beelden (WebGL) tonen, dus de simulator kan niet starten.',
   'sim.speed': 'Snelheid',
@@ -31,6 +31,10 @@ export const simNl: Record<keyof typeof simEn, string> = {
   'sim.reset': 'Opnieuw beginnen',
   'sim.keys': '← → sturen · slepen om te draaien · scrollen om te zoomen',
   'sim.forces': 'Krachtpijlen',
+  'sim.camera': 'Camerastandpunt',
+  'sim.cam.chase': 'Volgen',
+  'sim.cam.helm': 'Aan het roer',
+  'sim.cam.aerial': 'Van boven',
   'sim.legend.true': 'Ware wind',
   'sim.legend.apparent': 'Schijnbare wind',
   'sim.legend.boat': 'Bootsnelheid',
@@ -80,4 +84,6 @@ export const simNl: Record<keyof typeof simEn, string> = {
   'sim.try2': 'Stuur de wind in tot de hint "In de wind" zegt: de zeilen klapperen en de boot stopt.',
   'sim.try3': 'Zet de krachtpijlen aan, zeil aan de wind en val af naar ruime wind: de rode zijkracht krimpt en de groene voortstuwing groeit.',
   'sim.try4': 'Trek de fokkeschoot aan de verkeerde kant aan (fok bak): de boot stopt. Zo gaan zeilers "bijliggen".',
+  'sim.try5':
+    'Let op de rode en groene windvaantjes (tell-tales) aan het voorlijk van de fok en de linten aan het achterlijk van het grootzeil: ze waaien recht naar achteren als het zeil goed staat. Gaat het loefwaartse vaantje omhoog, trim dan aan of val af; gaat het lijwaartse omhoog, vier dan de schoot.',
 }

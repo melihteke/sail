@@ -5,7 +5,7 @@ export const simTr: Record<keyof typeof simEn, string> = {
   'game.sim.desc': 'Amsterdam açıklarında 3B bir yelkenli: dümen tut, yelkenleri kaldır ve trim et; rüzgârın, görünür rüzgârın ve trimin tekneyi nasıl yürüttüğünü gör.',
   'sim.title': 'Yelken simülatörü',
   'sim.intro':
-    'Amsterdam önünde, IJ üzerinde 9 metrelik bir yelkenliyle seyret. Rüzgârı değiştir, yelkenleri kaldır ve trim et, dümen tut, tramola ve kavança at; teknenin ne yaptığını izle. Nedenini görmek için kuvvet oklarını aç.',
+    'Amsterdam önünde, IJ üzerinde 9 metrelik yelkenli Caria ile seyret. Rüzgârı değiştir, yelkenleri kaldır ve trim et, dümen tut, tramola ve kavança at; teknenin ne yaptığını izle. Nedenini görmek için kuvvet oklarını aç.',
   'sim.scene': 'Ufukta Amsterdam · etrafa bakmak için sürükle',
   'sim.webgl': 'Tarayıcın 3B grafik (WebGL) gösteremiyor, bu yüzden simülatör başlayamıyor.',
   'sim.speed': 'Hız',
@@ -31,6 +31,10 @@ export const simTr: Record<keyof typeof simEn, string> = {
   'sim.reset': 'Başa dön',
   'sim.keys': '← → dümen · sürükle: kamera · tekerlek: yakınlaş',
   'sim.forces': 'Kuvvet okları',
+  'sim.camera': 'Kamera açısı',
+  'sim.cam.chase': 'Takip',
+  'sim.cam.helm': 'Dümen başı',
+  'sim.cam.aerial': 'Havadan',
   'sim.legend.true': 'Gerçek rüzgâr',
   'sim.legend.apparent': 'Görünür rüzgâr',
   'sim.legend.boat': 'Tekne hızı',
@@ -80,4 +84,6 @@ export const simTr: Record<keyof typeof simEn, string> = {
   'sim.try2': 'İpucu "Kör bölge" diyene kadar rüzgâra doğru dümen tut: yelkenler çırpar ve tekne yavaşlar.',
   'sim.try3': 'Kuvvet oklarını aç, orsa seyret, sonra geniş apaza açıl: kırmızı yan kuvvet küçülür, yeşil itiş büyür.',
   'sim.try4': 'Flok iskotasını yanlış taraftan çek (ters flok): tekne durur. Denizciler "yatmaya" (heave-to) böyle geçer.',
+  'sim.try5':
+    'Flokun ön kenarındaki kırmızı ve yeşil ipliklere (telltale) ve ana yelkenin arka kenarındaki şeritlere bak: yelken doğru trim edildiğinde düz geriye akarlar. Rüzgâr üstündeki iplik kalkıyorsa iskotayı çek ya da rüzgârdan düş; rüzgâr altındaki kalkıyorsa iskotayı kaçır.',
 }

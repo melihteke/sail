@@ -4,7 +4,7 @@ export const simEn = {
   'game.sim.desc': 'A 3D yacht off Amsterdam: steer, hoist and trim the sails and see how wind, apparent wind and sail trim make a boat go.',
   'sim.title': 'Sail simulator',
   'sim.intro':
-    'Sail a 9 m yacht on the IJ off Amsterdam. Change the wind, hoist and trim the sails, steer, tack and gybe, and watch what the boat does. Turn on the force arrows to see why.',
+    'Sail Caria, a 9 m yacht, on the IJ off Amsterdam. Change the wind, hoist and trim the sails, steer, tack and gybe, and watch what the boat does. Turn on the force arrows to see why.',
   'sim.scene': 'Amsterdam on the horizon · drag to look around',
   'sim.webgl': 'Your browser cannot show 3D graphics (WebGL), so the simulator cannot start.',
   'sim.speed': 'Speed',
@@ -30,6 +30,10 @@ export const simEn = {
   'sim.reset': 'Start again',
   'sim.keys': '← → steer · drag to orbit · scroll to zoom',
   'sim.forces': 'Force arrows',
+  'sim.camera': 'Camera view',
+  'sim.cam.chase': 'Chase',
+  'sim.cam.helm': 'Helm',
+  'sim.cam.aerial': 'Aerial',
   'sim.legend.true': 'True wind',
   'sim.legend.apparent': 'Apparent wind',
   'sim.legend.boat': 'Boat speed',
@@ -79,4 +83,6 @@ export const simEn = {
   'sim.try2': 'Steer into the wind until the hint says "No-go zone": the sails flap and the boat slows down.',
   'sim.try3': 'Turn on the force arrows and sail close-hauled, then bear away to a broad reach: the red side force shrinks and the green drive grows.',
   'sim.try4': 'Pull the jib sheet on the wrong side (backed jib) and see the boat stop: that is how sailors "heave to".',
+  'sim.try5':
+    'Watch the red and green telltales on the jib luff (and the ribbons on the main leech): they stream aft when the sail is trimmed right. A lifting windward telltale means trim in or bear away; a lifting leeward one means ease the sheet or head up.',
 } as const

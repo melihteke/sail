@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { advice, initial, maneuver, pointOfSail, update, wrap } from './sailing'
+import { advice, initial, maneuver, pointOfSail, telltales, update, wrap } from './sailing'
 
 describe('sail simulator model', () => {
   for (const wind of [74, 286]) {
@@ -47,5 +47,18 @@ describe('sail simulator model', () => {
     expect(pointOfSail(175)).toBe('run')
     expect(advice({ ...initial(), wind: 0 }).tip).toBe('noGo')
     expect(advice({ ...initial(), main: 0, jib: 0 }).tip).toBe('raise')
+  })
+
+  it('lifts the windward telltales on an eased jib and the leeward ones on an over-trimmed jib', () => {
+    const settle = (overrides: Partial<ReturnType<typeof initial>>) => {
+      const s = { ...initial(), ...overrides }
+      for (let i = 0; i < 1200; i++) update(s, 1 / 60)
+      return telltales(s, false)
+    }
+    const good = settle({})
+    expect(Math.max(good.windward, good.leeward)).toBeLessThan(0.2)
+    expect(settle({ port: 0 }).windward).toBeGreaterThan(0.5)
+    expect(settle({ wind: 150, port: 100 }).leeward).toBeGreaterThan(0.5)
+    expect(settle({ starboard: 80 })).toEqual({ windward: 1, leeward: 1 })
   })
 })

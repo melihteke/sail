@@ -47,7 +47,7 @@
   font: 600 14px system-ui; cursor: pointer; touch-action: none;
 }
 .sail-sim .reset { font-size: 22px; padding: 4px 13px; }
-.sail-sim .toggle { color: #70f5dc; }
+.sail-sim .toggle, .sail-sim .cam { color: #70f5dc; }
 .sail-sim .toggle.on { background: #17717d; color: white; }
 .sail-sim button:hover, .sail-sim button:active { background: #17717d; }
 .sail-sim .weather, .sail-sim .rig { top: 52%; transform: translateY(-50%); padding: 17px; }
@@ -87,7 +87,7 @@
   .sail-sim .stats { left: 10px; transform: none; padding: 7px 0; }
   .sail-sim .stats label { padding: 0 8px; font-size: 8px; }
   .sail-sim strong { font-size: 14px; }
-  .sail-sim .toggle { padding: 8px 10px; font-size: 12px; }
+  .sail-sim .toggle, .sail-sim .cam { padding: 8px 10px; font-size: 12px; }
   .sail-sim .weather, .sail-sim .rig { padding: 10px; width: 160px; }
   .sail-sim .summary { font-size: 9px; letter-spacing: 1px; }
   .sail-sim .control { font-size: 11px; margin-top: 6px; }
@@ -102,7 +102,8 @@
   .sail-sim { height: 720px; border-radius: 0; }
   .sail-sim .stats { position: static; }
   .sail-sim header { justify-content: space-between; }
-  .sail-sim .toggle span { display: none; }
+  .sail-sim .toggle span, .sail-sim .cam span { display: none; }
+  .sail-sim .cam { padding: 8px; }
   .sail-sim .weather, .sail-sim .rig { top: auto; bottom: 108px; transform: none; width: 47%; height: 250px; }
   .sail-sim .weather svg { width: 70px; margin-top: 4px; }
   .sail-sim .control { margin-top: 4px; }

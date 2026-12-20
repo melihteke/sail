@@ -6,7 +6,9 @@ import type { MessageKey } from '../../i18n/en'
 import { useI18n, type Lang, type Translate } from '../../i18n'
 import { amsterdam } from './amsterdam'
 import { colors, yacht, type FlagCode } from './boat'
+import { gulls } from './gulls'
 import { ocean } from './ocean'
+import { spray } from './spray'
 import { advice, initial, maneuver, pointOfSail, rad, update, wrap, type SimState } from './sailing'
 import './sim.css'
 
@@ -61,8 +63,12 @@ interface Engine {
   setForces: (on: boolean) => void
   reset: () => void
   setHelm: (dir: number) => void
+  setView: (view: CameraView) => void
   dispose: () => void
 }
+
+type CameraView = 'chase' | 'helm' | 'aerial'
+const VIEWS: CameraView[] = ['chase', 'helm', 'aerial']
 
 export function SimModule() {
   const { t, lang } = useI18n()
@@ -83,6 +89,7 @@ export function SimModule() {
   const [vals, setVals] = useState(() => pick(initial()))
   const [forces, setForces] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [view, setView] = useState<CameraView>('chase')
 
   useEffect(() => {
     const el = root.current, cv = canvas.current
@@ -94,13 +101,17 @@ export function SimModule() {
       setFailed(true)
       return
     }
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.7))
+    // Phones and tablets get a lighter setup; slow machines drop resolution further while running.
+    const low = matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 700
+    let ratio = Math.min(devicePixelRatio, low ? 1.5 : 1.75)
+    renderer.setPixelRatio(ratio)
+    renderer.toneMapping = T.ACESFilmicToneMapping
+    renderer.toneMappingExposure = 0.95
+    renderer.outputColorSpace = T.SRGBColorSpace
     renderer.shadowMap.enabled = true
-    renderer.shadowMap.type = T.PCFSoftShadowMap
+    renderer.shadowMap.type = T.PCFShadowMap
     const scene = new T.Scene()
-    // Haze so the city fades into the distance like on a real summer day.
-    scene.fog = new T.Fog(0xa9cdd8, 140, 640)
-    const camera = new T.PerspectiveCamera(42, 1, 0.08, 1400)
+    const camera = new T.PerspectiveCamera(42, 1, 0.08, 1500)
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enablePan = false
     controls.enableDamping = true
@@ -127,9 +138,11 @@ export function SimModule() {
     ro.observe(el)
     resize()
 
-    const sea = ocean(scene)
+    const sea = ocean(scene, renderer, { segments: low ? 220 : 320, shadowSize: low ? 1024 : 2048 })
     const boat = yacht(scene)
     const city = amsterdam(scene)
+    const splash = spray(scene, low ? 500 : 1000)
+    const birds = gulls(scene)
     const s = initial()
 
     const arrows = {
@@ -145,22 +158,53 @@ export function SimModule() {
     scene.add(forceGroup)
 
     let helm = 0
+    let view: CameraView = 'chase'
+    let helmSide = 1
+    const helmEye = new T.Vector3(), lookAt = new T.Vector3(), boatUp = new T.Vector3()
     let last = performance.now(), time = 0
+    let frames = 0, slowFrames = 0
     renderer.setAnimationLoop((now) => {
       const dt = Math.max(0, Math.min(0.1, (now - last) / 1000))
       last = now
       time += dt
       const heading = s.heading
       update(s, dt, helm)
-      // Keep the camera in the same place relative to the boat while it turns.
-      camera.position.sub(controls.target).applyAxisAngle(new T.Vector3(0, 1, 0), (heading - s.heading) * rad).add(controls.target)
-      controls.update()
-      const height = sea(s, time, dt)
-      boat.update(s, time, height)
+      sea.update(s, time, dt)
+      boat.update(s, time, dt, sea.heightAt)
+      if (view === 'helm') {
+        // Standing behind the wheel on the windward side, moving with the boat (horizon tilts half as much).
+        helmSide += ((s.apparent >= 0 ? 1 : -1) - helmSide) * Math.min(1, dt * 1.5)
+        boat.group.updateMatrixWorld()
+        helmEye.set(helmSide * 0.85, 2.75, 4.45).applyMatrix4(boat.group.matrixWorld)
+        lookAt.set(helmSide * 0.2, 2.3, -14).applyMatrix4(boat.group.matrixWorld)
+        boatUp.set(0, 1, 0).applyQuaternion(boat.group.quaternion)
+        camera.position.copy(helmEye)
+        camera.up.set(0, 1, 0).lerp(boatUp, 0.5)
+        camera.lookAt(lookAt)
+      } else {
+        // Keep the camera in the same place relative to the boat while it turns.
+        camera.position.sub(controls.target).applyAxisAngle(new T.Vector3(0, 1, 0), (heading - s.heading) * rad).add(controls.target)
+        controls.update()
+      }
+      splash.update(s, dt, boat.group, sea.heightAt, renderer.domElement.height / (2 * Math.tan((camera.fov * rad) / 2)))
       city(time)
-      if (forceGroup.visible) aimForces(s, height)
+      birds(time)
+      if (forceGroup.visible) aimForces(s, boat.group.position.y)
       instruments(s)
       renderer.render(scene, camera)
+      // Adaptive resolution: if most frames take longer than ~24 ms, render fewer pixels.
+      if (time > 3 && ratio > 1) {
+        frames++
+        if (dt > 1 / 42) slowFrames++
+        if (frames === 90) {
+          if (slowFrames > 60) {
+            ratio = Math.max(1, ratio - 0.35)
+            renderer.setPixelRatio(ratio)
+            resize()
+          }
+          frames = slowFrames = 0
+        }
+      }
     })
 
     function aimForces(st: SimState, y: number) {
@@ -220,7 +264,19 @@ export function SimModule() {
       },
       reset: () => {
         Object.assign(s, initial())
-        controls.reset()
+        if (view !== 'helm') controls.reset()
+      },
+      setView: (v) => {
+        view = v
+        controls.enabled = v !== 'helm'
+        camera.up.set(0, 1, 0)
+        if (v === 'chase') controls.reset()
+        else if (v === 'aerial') {
+          // High over the starboard quarter, looking down on the boat and its wake.
+          controls.target.set(0, 2.5, 0)
+          camera.position.copy(bearing(s.heading + 145).multiplyScalar(26)).setY(50)
+          controls.update()
+        }
       },
       setHelm: (dir) => {
         helm = dir
@@ -233,6 +289,7 @@ export function SimModule() {
         el.removeEventListener('blur', stopHelm, true)
         cv.removeEventListener('pointerdown', focus)
         controls.dispose()
+        sea.dispose()
         scene.traverse((o) => {
           const m = o as T.Mesh
           m.geometry?.dispose()
@@ -259,6 +316,9 @@ export function SimModule() {
   useEffect(() => {
     engine.current?.setForces(forces)
   }, [forces])
+  useEffect(() => {
+    engine.current?.setView(view)
+  }, [view, failed])
 
   const setValue = (key: SliderKey, v: number) => {
     const s = engine.current?.state
@@ -329,8 +389,17 @@ export function SimModule() {
                   <strong ref={out.pos} />
                 </label>
               </div>
-              <button type="button" className={`toggle${forces ? ' on' : ''}`} aria-pressed={forces} onClick={() => setForces((f) => !f)}>
-                ➹ {t('sim.forces')}
+              <button
+                type="button"
+                className="cam"
+                title={t('sim.camera')}
+                aria-label={`${t('sim.camera')}: ${t(`sim.cam.${view}`)}`}
+                onClick={() => setView((v) => VIEWS[(VIEWS.indexOf(v) + 1) % VIEWS.length]!)}
+              >
+                🎥<span> {t(`sim.cam.${view}`)}</span>
+              </button>
+              <button type="button" className={`toggle${forces ? ' on' : ''}`} aria-pressed={forces} aria-label={t('sim.forces')} onClick={() => setForces((f) => !f)}>
+                ➹<span> {t('sim.forces')}</span>
               </button>
               <button
                 type="button"
@@ -422,7 +491,7 @@ function Theory() {
       <div className="mt-6 rounded-xl border border-sky-200 bg-sky-50 p-5 dark:border-sky-400/20 dark:bg-sky-950/30">
         <h3 className="font-semibold text-navy-900 dark:text-white">🧪 {t('sim.try.title')}</h3>
         <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm text-slate-700 dark:text-slate-200">
-          {([1, 2, 3, 4] as const).map((n) => (
+          {([1, 2, 3, 4, 5] as const).map((n) => (
             <li key={n}>{t(`sim.try${n}` as MessageKey)}</li>
           ))}
         </ul>

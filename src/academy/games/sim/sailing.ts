@@ -121,3 +121,15 @@ export function advice(s: SimState): { tack: 'starboard' | 'port' | null; tip: T
   if (s.jib && s.jibLoad < 0.55) return { tack, tip: Math.abs(s.clew) > Math.abs(s.apparent) * 0.56 ? 'trimJib' : 'easeJib' }
   return { tack, tip: 'good' }
 }
+
+/**
+ * How the telltales on a sail behave, 0 = streaming aft, 1 = lifting or stalled. An eased (luffing) sail lifts the
+ * windward telltales; an over-trimmed (stalled) sail lifts the leeward ones; a backed jib makes both flap.
+ */
+export function telltales(s: SimState, main: boolean): { windward: number; leeward: number } {
+  if (!(main ? s.main : s.jib) || s.apparentKnots < 1) return { windward: 0, leeward: 0 }
+  if (!main && (s.apparent >= 0 ? s.starboard : s.port) > 20) return { windward: 1, leeward: 1 }
+  const bad = clamp((0.6 - (main ? s.mainLoad : s.jibLoad)) / 0.45, 0, 1)
+  const eased = Math.abs(main ? s.boom : s.clew) > Math.abs(s.apparent) * 0.56
+  return eased ? { windward: bad, leeward: 0 } : { windward: 0, leeward: bad }
+}
