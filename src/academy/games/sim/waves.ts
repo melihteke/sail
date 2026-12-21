@@ -32,16 +32,17 @@ export interface Wave {
 
 /**
  * Wave components for a wind blowing FROM `windFrom` degrees (compass) at `knots`. Amplitudes grow faster than
- * linearly with wind, and the long waves gain most, like a real developing sea.
+ * linearly with wind, and the long waves gain most, like a real developing sea. `scale` (the sea-state slider)
+ * multiplies the heights, and with them the steepness.
  */
-export function waveField(windFrom: number, knots: number): Wave[] {
+export function waveField(windFrom: number, knots: number, scale = 1): Wave[] {
   const to = ((windFrom + 180) * Math.PI) / 180
   const force = Math.max(0, knots) / 16
   let total = 0
   const waves = LENGTHS.map((length, i) => {
     const k = (2 * Math.PI) / length
     const growth = Math.pow(force, 1.35 + 0.35 * (1 - i / (WAVE_COUNT - 1)))
-    const amp = (STEEPNESS[i]! / k) * growth
+    const amp = (STEEPNESS[i]! / k) * growth * Math.max(0, scale)
     total += k * amp
     const a = to + SPREAD[i]!
     // Compass bearing a → world direction (north = −z, east = +x).

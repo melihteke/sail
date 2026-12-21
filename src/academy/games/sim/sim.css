@@ -49,6 +49,7 @@
 .sail-sim .reset { font-size: 22px; padding: 4px 13px; }
 .sail-sim .toggle, .sail-sim .cam { color: #70f5dc; }
 .sail-sim .toggle.on { background: #17717d; color: white; }
+.sail-sim .quality { margin-right: auto; }
 .sail-sim button:hover, .sail-sim button:active { background: #17717d; }
 .sail-sim .weather, .sail-sim .rig { top: 52%; transform: translateY(-50%); padding: 17px; }
 .sail-sim .weather { left: 2%; width: 185px; text-align: center; }
@@ -104,6 +105,7 @@
   .sail-sim header { justify-content: space-between; }
   .sail-sim .toggle span, .sail-sim .cam span { display: none; }
   .sail-sim .cam { padding: 8px; }
+  .sail-sim .quality { position: absolute; right: 0; top: 50px; margin: 0; padding: 6px 9px; font-size: 12px; }
   .sail-sim .weather, .sail-sim .rig { top: auto; bottom: 108px; transform: none; width: 47%; height: 250px; }
   .sail-sim .weather svg { width: 70px; margin-top: 4px; }
   .sail-sim .control { margin-top: 4px; }

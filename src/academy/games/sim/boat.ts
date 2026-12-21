@@ -529,15 +529,17 @@ export function yacht(scene: T.Scene) {
     roll: { x: 0, v: 0, w: 2.8, z: 0.35 },
   }
   let settled = false
-  function follow(s: SimState, dt: number, heightAt: (x: number, z: number) => number) {
+  function follow(s: SimState, dt: number, heightAt: (x: number, z: number) => number, sea: number) {
     const h = s.heading * rad
     const fx = Math.sin(h), fz = -Math.cos(h)
     const at = (ahead: number, right: number) => heightAt(fx * ahead - fz * right, fz * ahead + fx * right)
     const b = at(3.8, 0), st = at(-3.6, 0), pt = at(0.3, -1.35), sb = at(0.3, 1.35), mid = at(0.2, 0)
+    // In a calm sea the hull answers the chop a little less and settles faster (more damping).
+    const m = Math.min(1, sea), resp = 0.75 + 0.25 * m, damp = 0.3 * (1 - m)
     const target = {
-      heave: (b + st + pt + sb) * 0.175 + mid * 0.3,
-      pitch: Math.atan2(b - st, 7.4) + s.speed * 0.0035,
-      roll: Math.atan2(sb - pt, 2.7) * 0.8,
+      heave: ((b + st + pt + sb) * 0.175 + mid * 0.3) * resp,
+      pitch: Math.atan2(b - st, 7.4) * resp + s.speed * 0.0035,
+      roll: Math.atan2(sb - pt, 2.7) * 0.8 * resp,
     }
     for (const k of ['heave', 'pitch', 'roll'] as const) {
       const d = ride[k]
@@ -546,14 +548,15 @@ export function yacht(scene: T.Scene) {
         d.v = 0
         continue
       }
-      d.v += (d.w * d.w * (target[k] - d.x) - 2 * d.z * d.w * d.v) * dt
+      d.v += (d.w * d.w * (target[k] - d.x) - 2 * (d.z + damp) * d.w * d.v) * dt
       d.x += d.v * dt
     }
     settled = true
   }
 
-  const update = (s: SimState, t: number, dt: number, heightAt: (x: number, z: number) => number) => {
-    follow(s, dt, heightAt)
+  /** `sea` is the sea-state wave scale (about 1 for a full sea). */
+  const update = (s: SimState, t: number, dt: number, heightAt: (x: number, z: number) => number, sea = 1) => {
+    follow(s, dt, heightAt, sea)
     boat.position.y = ride.heave.x - 0.03
     boat.rotation.set(ride.pitch.x, -s.heading * rad, s.heel + ride.roll.x, 'YXZ')
     const end = main.update(s, t), front = jib.update(s, t)

@@ -83,7 +83,7 @@ export function spray(scene: T.Scene, max: number) {
   const rnd = (a: number, b: number) => a + Math.random() * (b - a)
   let carry = 0
 
-  function update(s: SimState, dt: number, boat: T.Object3D, heightAt: (x: number, z: number) => number, pxScale: number) {
+  function update(s: SimState, dt: number, boat: T.Object3D, heightAt: (x: number, z: number) => number, pxScale: number, sea = 1) {
     if (dt <= 0) return
     uniforms.scale.value = pxScale
     boat.updateMatrixWorld()
@@ -94,7 +94,7 @@ export function spray(scene: T.Scene, max: number) {
     air.set(Math.sin(awTo), 0, -Math.cos(awTo)).multiplyScalar(s.apparentKnots * 0.514)
 
     // Steady bow sheet: more on the leeward (lower) side when heeled.
-    carry += dt * 90 * fast ** 1.5
+    carry += dt * 90 * fast ** 1.5 * (0.3 + 0.7 * Math.min(1.3, sea))
     while (carry >= 1) {
       carry -= 1
       const side = Math.random() < 0.5 - T.MathUtils.clamp(s.heel, -0.4, 0.4) ? -1 : 1

@@ -8,8 +8,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
  * with its train shed, the white EYE film museum and the A'DAM tower on the north bank, harbour cranes, a windmill,
  * elms along the quay, moored boats and a ferry crossing. Houses are instanced; static details are merged.
  *
- * The city is a backdrop: it keeps its compass bearing and distance like the sky does (the boat never sails
- * out of the bay), so it always shows behind the sails when you look north-west to north-east.
+ * The city is built round its own centre (the boat's starting point) and sits in the world: the simulator moves the
+ * returned group as the boat sails, so it parallaxes, grows and shrinks, and only drifts after the boat once it
+ * leaves the sailing area (see recentre in scenery.ts).
  */
 
 type Gable = 'step' | 'bell' | 'neck' | 'spout' | 'cornice' | 'raised' | 'point'
@@ -241,7 +242,7 @@ function rng(seed: number) {
 }
 
 /** Gives a geometry a flat vertex colour so different parts can be merged into one mesh. */
-function painted(geo: T.BufferGeometry, color: number) {
+export function painted(geo: T.BufferGeometry, color: number) {
   const g = geo.index ? geo.toNonIndexed() : geo
   if (g !== geo) geo.dispose()
   const c = new T.Color(color)
@@ -438,7 +439,7 @@ export function amsterdam(scene: T.Scene) {
   const ferry = ferryBoat()
   city.add(ferry)
 
-  return (t: number) => {
+  const update = (t: number) => {
     mill.sails.rotation.z = t * 0.35
     // A double-ended ferry shuttling across the IJ in front of the city.
     const a = -0.35 + 0.55 * Math.sin(t * 0.016)
@@ -446,6 +447,7 @@ export function amsterdam(scene: T.Scene) {
     ferry.position.y = 0.05 * Math.sin(t * 1.3)
     ferry.rotation.z = 0.01 * Math.sin(t * 1.1)
   }
+  return { group: city, update }
 }
 
 const brickMat = () => new T.MeshStandardMaterial({ color: 0x7a3a2a, roughness: 0.9 })

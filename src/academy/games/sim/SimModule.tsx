@@ -7,24 +7,41 @@ import { useI18n, type Lang, type Translate } from '../../i18n'
 import { amsterdam } from './amsterdam'
 import { colors, yacht, type FlagCode } from './boat'
 import { gulls } from './gulls'
+import { marks } from './marks'
 import { ocean } from './ocean'
+import { adapt, adaptive } from './quality'
+import { recentre, seaLabel, type Area } from './scenery'
 import { spray } from './spray'
 import { advice, initial, maneuver, pointOfSail, rad, update, wrap, type SimState } from './sailing'
 import './sim.css'
 
 const FLAG: Record<Lang, FlagCode> = { en: 'gb', nl: 'nl', tr: 'tr' }
 
-type SliderKey = 'wind' | 'knots' | 'main' | 'jib' | 'sheet' | 'port' | 'starboard'
+type SliderKey = 'wind' | 'knots' | 'sea' | 'main' | 'jib' | 'sheet' | 'port' | 'starboard'
 const SLIDERS: { key: SliderKey; label: MessageKey; max: number; unit: string; group: 'wind' | 'rig' }[] = [
   { key: 'wind', label: 'sim.windFrom', max: 359, unit: '°', group: 'wind' },
   { key: 'knots', label: 'sim.windSpeed', max: 32, unit: ' kn', group: 'wind' },
+  { key: 'sea', label: 'sim.seaState', max: 100, unit: '%', group: 'wind' },
   { key: 'main', label: 'sim.mainHalyard', max: 100, unit: '%', group: 'rig' },
   { key: 'jib', label: 'sim.jibHalyard', max: 100, unit: '%', group: 'rig' },
   { key: 'sheet', label: 'sim.mainsheet', max: 100, unit: '%', group: 'rig' },
   { key: 'port', label: 'sim.jibPort', max: 100, unit: '%', group: 'rig' },
   { key: 'starboard', label: 'sim.jibStbd', max: 100, unit: '%', group: 'rig' },
 ]
-const ACCENT: Record<SliderKey, string> = { wind: '#68f6df', knots: '#68f6df', ...colors }
+const ACCENT: Record<SliderKey, string> = { wind: '#68f6df', knots: '#68f6df', sea: '#8fd0ff', ...colors }
+
+/** Where Caria may roam relative to the city centre before Amsterdam starts drifting after her, metres. */
+const CITY_AREA: Area = { west: -150, east: 150, north: -105, south: 190 }
+
+type Quality = 'auto' | 'high'
+const QUALITY_KEY = 'sail-sim-quality'
+const savedQuality = (): Quality => {
+  try {
+    return localStorage.getItem(QUALITY_KEY) === 'high' ? 'high' : 'auto'
+  } catch {
+    return 'auto'
+  }
+}
 
 const FORCE_COLORS = { true: '#68f6df', apparent: '#ff9a3c', boat: '#ffffff', drive: '#4ade80', side: '#f87171' }
 
@@ -64,6 +81,7 @@ interface Engine {
   reset: () => void
   setHelm: (dir: number) => void
   setView: (view: CameraView) => void
+  setQuality: (q: Quality) => void
   dispose: () => void
 }
 
@@ -90,20 +108,27 @@ export function SimModule() {
   const [forces, setForces] = useState(false)
   const [failed, setFailed] = useState(false)
   const [view, setView] = useState<CameraView>('chase')
+  const [quality, setQuality] = useState<Quality>(savedQuality)
 
   useEffect(() => {
     const el = root.current, cv = canvas.current
     if (!el || !cv) return
     let renderer: T.WebGLRenderer
     try {
-      renderer = new T.WebGLRenderer({ canvas: cv, antialias: true })
+      renderer = new T.WebGLRenderer({ canvas: cv, antialias: true, powerPreference: 'high-performance' })
     } catch {
       setFailed(true)
       return
     }
-    // Phones and tablets get a lighter setup; slow machines drop resolution further while running.
+    // Full device resolution (up to 2×; a little supersampling on 1× desktop screens). In Auto, slow machines drop
+    // the resolution only after a few seconds of slow frames and step back up when there is headroom again.
     const low = matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 700
-    let ratio = Math.min(devicePixelRatio, low ? 1.5 : 1.75)
+    const dpr = devicePixelRatio || 1
+    const autoMax = low ? Math.min(dpr, 1.75) : Math.min(2, Math.max(dpr, 1.25))
+    const highRatio = low ? Math.min(dpr, 2) : Math.min(2, Math.max(dpr, 1.5))
+    let mode: Quality = savedQuality()
+    let auto = adaptive(autoMax, low ? 0.85 : 1)
+    let ratio = mode === 'high' ? highRatio : auto.ratio
     renderer.setPixelRatio(ratio)
     renderer.toneMapping = T.ACESFilmicToneMapping
     renderer.toneMappingExposure = 0.95
@@ -138,12 +163,23 @@ export function SimModule() {
     ro.observe(el)
     resize()
 
-    const sea = ocean(scene, renderer, { segments: low ? 220 : 320, shadowSize: low ? 1024 : 2048 })
+    const sea = ocean(scene, renderer, { segments: low ? 220 : 320, shadowSize: low ? 1024 : mode === 'high' ? 4096 : 2048 })
     const boat = yacht(scene)
     const city = amsterdam(scene)
+    const floating = marks(scene)
+    const cityHome = { x: 0, z: 0 }
     const splash = spray(scene, low ? 500 : 1000)
     const birds = gulls(scene)
     const s = initial()
+    // Crisp sail numbers, hull name and facades at grazing angles.
+    const aniso = Math.min(16, renderer.capabilities.getMaxAnisotropy())
+    scene.traverse((o) => {
+      const m = (o as T.Mesh).material
+      ;(Array.isArray(m) ? m : m ? [m] : []).forEach((x) => {
+        const map = (x as T.MeshStandardMaterial).map
+        if (map) map.anisotropy = aniso
+      })
+    })
 
     const arrows = {
       true: makeArrow(FORCE_COLORS.true, 0.13),
@@ -162,15 +198,21 @@ export function SimModule() {
     let helmSide = 1
     const helmEye = new T.Vector3(), lookAt = new T.Vector3(), boatUp = new T.Vector3()
     let last = performance.now(), time = 0
-    let frames = 0, slowFrames = 0
     renderer.setAnimationLoop((now) => {
-      const dt = Math.max(0, Math.min(0.1, (now - last) / 1000))
+      const raw = (now - last) / 1000
+      const dt = Math.max(0, Math.min(0.1, raw))
       last = now
       time += dt
       const heading = s.heading
       update(s, dt, helm)
       sea.update(s, time, dt)
-      boat.update(s, time, dt, sea.heightAt)
+      const swell = sea.seaScale()
+      boat.update(s, time, dt, sea.heightAt, swell)
+      // Amsterdam stays put in the world while Caria sails her area, then drifts after her.
+      recentre(cityHome, s.x, s.z, CITY_AREA, 1 - Math.exp(-dt / 5))
+      city.group.position.set(cityHome.x - s.x, 0, cityHome.z - s.z)
+      sea.setCity(s.x - cityHome.x, s.z - cityHome.z)
+      floating.update(s, dt, sea.heightAt, s.wind)
       if (view === 'helm') {
         // Standing behind the wheel on the windward side, moving with the boat (horizon tilts half as much).
         helmSide += ((s.apparent >= 0 ? 1 : -1) - helmSide) * Math.min(1, dt * 1.5)
@@ -186,26 +228,21 @@ export function SimModule() {
         camera.position.sub(controls.target).applyAxisAngle(new T.Vector3(0, 1, 0), (heading - s.heading) * rad).add(controls.target)
         controls.update()
       }
-      splash.update(s, dt, boat.group, sea.heightAt, renderer.domElement.height / (2 * Math.tan((camera.fov * rad) / 2)))
-      city(time)
+      splash.update(s, dt, boat.group, sea.heightAt, renderer.domElement.height / (2 * Math.tan((camera.fov * rad) / 2)), swell)
+      city.update(time)
       birds(time)
       if (forceGroup.visible) aimForces(s, boat.group.position.y)
       instruments(s)
       renderer.render(scene, camera)
-      // Adaptive resolution: if most frames take longer than ~24 ms, render fewer pixels.
-      if (time > 3 && ratio > 1) {
-        frames++
-        if (dt > 1 / 42) slowFrames++
-        if (frames === 90) {
-          if (slowFrames > 60) {
-            ratio = Math.max(1, ratio - 0.35)
-            renderer.setPixelRatio(ratio)
-            resize()
-          }
-          frames = slowFrames = 0
-        }
-      }
+      if (mode === 'auto' && adapt(auto, raw)) setRatio(auto.ratio)
     })
+
+    function setRatio(r: number) {
+      if (r === ratio) return
+      ratio = r
+      renderer.setPixelRatio(ratio)
+      resize()
+    }
 
     function aimForces(st: SimState, y: number) {
       const fwd = bearing(st.heading)
@@ -281,6 +318,16 @@ export function SimModule() {
       setHelm: (dir) => {
         helm = dir
       },
+      setQuality: (q) => {
+        if (q === mode) return
+        mode = q
+        if (q === 'high') setRatio(highRatio)
+        else {
+          auto = adaptive(autoMax, low ? 0.85 : 1)
+          setRatio(auto.ratio)
+        }
+        sea.setShadowSize(q === 'high' && !low ? 4096 : low ? 1024 : 2048)
+      },
       dispose: () => {
         renderer.setAnimationLoop(null)
         ro.disconnect()
@@ -319,6 +366,14 @@ export function SimModule() {
   useEffect(() => {
     engine.current?.setView(view)
   }, [view, failed])
+  useEffect(() => {
+    engine.current?.setQuality(quality)
+    try {
+      localStorage.setItem(QUALITY_KEY, quality)
+    } catch {
+      // Private mode: the choice just lasts for this visit.
+    }
+  }, [quality, failed])
 
   const setValue = (key: SliderKey, v: number) => {
     const s = engine.current?.state
@@ -341,6 +396,7 @@ export function SimModule() {
     <label key={cfg.key} className="control" style={{ ['--accent' as string]: ACCENT[cfg.key] }}>
       <span>{t(cfg.label)}</span>
       <b>
+        {cfg.key === 'sea' && <>{t(`sim.sea.${seaLabel(vals.sea)}`)} </>}
         {vals[cfg.key]}
         {cfg.unit}
       </b>
@@ -389,6 +445,16 @@ export function SimModule() {
                   <strong ref={out.pos} />
                 </label>
               </div>
+              <button
+                type="button"
+                className={`toggle quality${quality === 'high' ? ' on' : ''}`}
+                aria-pressed={quality === 'high'}
+                title={t('sim.qualityHint')}
+                aria-label={`${t('sim.quality')}: ${t(`sim.quality.${quality}`)}`}
+                onClick={() => setQuality((q) => (q === 'high' ? 'auto' : 'high'))}
+              >
+                ◩<span> {t(`sim.quality.${quality}`)}</span>
+              </button>
               <button
                 type="button"
                 className="cam"
@@ -472,7 +538,7 @@ export function SimModule() {
 }
 
 function pick(s: SimState): Record<SliderKey, number> {
-  return { wind: s.wind, knots: s.knots, main: s.main, jib: s.jib, sheet: s.sheet, port: s.port, starboard: s.starboard }
+  return { wind: s.wind, knots: s.knots, sea: s.sea, main: s.main, jib: s.jib, sheet: s.sheet, port: s.port, starboard: s.starboard }
 }
 
 function Theory() {

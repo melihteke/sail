@@ -10,6 +10,8 @@ export interface SimState {
   wind: number
   /** True wind speed, knots */
   knots: number
+  /** Sea state (wave height and boat motion), 0–100 % */
+  sea: number
   /** Boat speed, knots */
   speed: number
   /** Heel angle, radians */
@@ -42,7 +44,7 @@ export interface SimState {
 
 export function initial(): SimState {
   return {
-    heading: 0, wind: 74, knots: 16, speed: 5, heel: 0, turn: 0,
+    heading: 0, wind: 74, knots: 16, sea: 25, speed: 5, heel: 0, turn: 0,
     main: 100, jib: 100, sheet: 65, port: 62, starboard: 0,
     boom: -32, clew: -30, apparent: 0, apparentKnots: 0, mainLoad: 0, jibLoad: 0, drive: 0, x: 0, z: 0,
   }

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { rad, type SimState } from './sailing'
+import { seaScale } from './scenery'
 import { WAVE_COUNT, heightAt, packWaves, waveField, type Wave } from './waves'
 
 /** Late-afternoon sun: low in the west-north-west, so it glitters on the water when you look towards the city. */
@@ -81,6 +82,8 @@ export function ocean(scene: T.Scene, renderer: T.WebGLRenderer, opts: { segment
     speed: { value: 0 },
     heel: { value: 0 },
     caps: { value: 0 },
+    flecks: { value: 0 },
+    cityRel: { value: new T.Vector2() },
     waveA: { value: waveA },
     waveB: { value: waveB },
     fogColor: { value: HAZE.clone() },
@@ -203,8 +206,8 @@ export function ocean(scene: T.Scene, renderer: T.WebGLRenderer, opts: { segment
       fragmentShader:
         common +
         /* glsl */ `
-      uniform vec2 offset, wind, bow;
-      uniform float speed, heel, caps, gust;
+      uniform vec2 offset, wind, bow, cityRel;
+      uniform float speed, heel, caps, gust, flecks;
       uniform vec3 sunColor, fogColor;
       uniform float fogDensity;
       varying vec3 pos, gnormal;
@@ -221,14 +224,22 @@ export function ocean(scene: T.Scene, renderer: T.WebGLRenderer, opts: { segment
         return smoothstep(.76-.5*i,.94-.5*i,n)*min(1.,i*1.6)*.92;
       }
       // Amsterdam on the horizon in reflections: rooftops, the Westerkerk spire and the station towers.
+      // The city stands on an arc of 235 m round its centre; cityRel is the boat's position from that centre.
       float cityMask(vec3 r){
-        float b=atan(r.x,-r.z);
+        vec2 u=normalize(r.xz+1e-5);
+        float pu=dot(cityRel,u), disc=pu*pu-dot(cityRel,cityRel)+55225.;
+        if(disc<0.) return 0.;
+        float d=-pu+sqrt(disc);
+        if(d<1.) return 0.;
+        vec2 hit=cityRel+u*d;
+        float b=atan(hit.x,-hit.y);
+        float y=r.y*d/235.;
         float arc=smoothstep(-1.42,-1.36,b)*(1.-smoothstep(.76,.84,b));
         float top=.05+.022*noise(vec2(b*90.,0.))+.012*noise(vec2(b*400.,3.));
         top=max(top,.27*(1.-smoothstep(.004,.016,abs(b+.5))));
         top=max(top,.17*(1.-smoothstep(.004,.014,abs(b-.31))));
         top=max(top,.3*(1.-smoothstep(.02,.034,abs(b-.68))));
-        return arc*(1.-smoothstep(top-.012,top,r.y));
+        return arc*(1.-smoothstep(top-.012,top,y));
       }
       void main(){
         vec3 toCam=cameraPosition-pos;
@@ -278,6 +289,12 @@ export function ocean(scene: T.Scene, renderer: T.WebGLRenderer, opts: { segment
         float capI=smoothstep(.18,.46,crest*caps-.04);
         float cap=foamTex(vec2(dot(p,wind)*1.3,dot(p,cross_)*.45)*1.4+vec2(-time*.2,0.),capI);
         cap+=smoothstep(.7,.9,noise(vec2(dot(p,cross_)*1.6,dot(p,wind)*.09+time*.05)))*smoothstep(.55,.8,noise(p*.15))*caps*.07;
+
+        // Scattered patches of old foam and bubbles, fixed to the water so they slide past at the boat's speed.
+        if(dist<160.){
+          float blot=smoothstep(.6,.82,noise(p*.06+7.))*smoothstep(.45,.75,noise(p*.31+2.));
+          cap=max(cap,foamTex(p*1.7+3.,blot*flecks*(1.-smoothstep(60.,160.,dist))));
+        }
 
         // Foam the boat makes: around the waterline, the bow wave, the churned wake and the Kelvin arms.
         float fwd=local.x, side=local.y;
@@ -336,17 +353,19 @@ export function ocean(scene: T.Scene, renderer: T.WebGLRenderer, opts: { segment
   air.frustumCulled = false
   scene.add(air)
 
-  let travel = 0, windFrom = NaN, knots = 0
+  let travel = 0, windFrom = NaN, knots = 0, sea = 0
   let waves: Wave[] = waveField(0, 0)
   const ox = { x: 0, z: 0, t: 0 }
 
   function update(s: SimState, t: number, dt: number) {
     // The sea follows wind changes over a few seconds rather than snapping.
-    if (Number.isNaN(windFrom)) (windFrom = s.wind), (knots = s.knots)
+    if (Number.isNaN(windFrom)) (windFrom = s.wind), (knots = s.knots), (sea = s.sea)
     const k = 1 - Math.exp(-dt / 3.5)
     windFrom += (((s.wind - windFrom + 540) % 360) - 180) * k
     knots += (s.knots - knots) * k
-    waves = waveField(windFrom, knots)
+    sea += (s.sea - sea) * (1 - Math.exp(-dt / 1.6))
+    const scale = seaScale(sea)
+    waves = waveField(windFrom, knots, scale)
     packWaves(waves, waveA, waveB)
     ox.x = s.x
     ox.z = s.z
@@ -356,7 +375,8 @@ export function ocean(scene: T.Scene, renderer: T.WebGLRenderer, opts: { segment
     uniforms.speed.value = s.speed / 6
     uniforms.heel.value = s.heel
     uniforms.gust.value = knots
-    uniforms.caps.value = T.MathUtils.smoothstep(knots, 7, 24) * 1.9
+    uniforms.caps.value = T.MathUtils.smoothstep(knots, 7, 24) * 1.9 * Math.min(1.4, scale)
+    uniforms.flecks.value = (0.2 + 0.25 * Math.min(1, scale)) * T.MathUtils.smoothstep(knots, 1, 10)
     const wind = uniforms.wind.value.set(-Math.sin(windFrom * rad), Math.cos(windFrom * rad))
     uniforms.bow.value.set(Math.sin(s.heading * rad), -Math.cos(s.heading * rad))
     travel += s.knots * 0.51444 * dt
@@ -373,6 +393,16 @@ export function ocean(scene: T.Scene, renderer: T.WebGLRenderer, opts: { segment
 
   return {
     update,
+    /** Boat position relative to the city's centre, for the city's reflection in the water. */
+    setCity: (x: number, z: number) => uniforms.cityRel.value.set(x, z),
+    /** Smoothed sea-state wave scale (for the boat's motion and spray). */
+    seaScale: () => seaScale(sea),
+    setShadowSize(size: number) {
+      if (sun.shadow.mapSize.x === size) return
+      sun.shadow.mapSize.set(size, size)
+      sun.shadow.map?.dispose()
+      sun.shadow.map = null
+    },
     /** Water height at a point relative to the boat (scene coordinates), matching the shader's wave field. */
     heightAt: (x: number, z: number) => heightAt(waves, x + ox.x, z + ox.z, ox.t),
     dispose() {
